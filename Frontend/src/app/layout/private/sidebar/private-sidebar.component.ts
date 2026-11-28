@@ -13,7 +13,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { FaIconComponent } from '@fortawesome/angular-fontawesome';
-import { faChevronLeft, faChevronRight, faXmark } from '@fortawesome/free-solid-svg-icons';
+import { faXmark } from '@fortawesome/free-solid-svg-icons';
 import { Tooltip } from 'primeng/tooltip';
 import { filter } from 'rxjs';
 import { PRIVATE_NAVIGATION_GROUPS } from '../../config/private-navigation.config';
@@ -49,8 +49,6 @@ export class PrivateSidebarComponent {
   private isBodyScrollLocked = false;
 
   protected readonly navigationGroups = PRIVATE_NAVIGATION_GROUPS;
-  protected readonly faChevronLeft = faChevronLeft;
-  protected readonly faChevronRight = faChevronRight;
   protected readonly faXmark = faXmark;
 
   protected readonly isCompact = computed(() => this.layoutService.isSidebarCompact());
@@ -95,10 +93,6 @@ export class PrivateSidebarComponent {
     if (this.isMobileModalOpen()) {
       this.layoutService.closeMobileDrawer(true);
     }
-  }
-
-  protected onToggleDesktopCollapse(): void {
-    this.layoutService.toggleDesktopSidebar();
   }
 
   protected onCloseMobileDrawer(): void {

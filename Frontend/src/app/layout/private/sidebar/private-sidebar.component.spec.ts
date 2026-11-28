@@ -68,15 +68,11 @@ describe('PrivateSidebarComponent', () => {
     expect(aside?.getAttribute('role')).toBeNull();
     expect(aside?.getAttribute('aria-modal')).toBeNull();
 
-    const toggleBtn = (fixture.nativeElement as HTMLElement).querySelector(
-      '.sidebar__toggle',
-    ) as HTMLButtonElement;
-    toggleBtn.click();
+    layoutService.toggleDesktopSidebar();
     fixture.detectChanges();
 
     expect(layoutService.isDesktopSidebarCollapsed()).toBe(true);
     expect(aside?.classList.contains('is-compact')).toBe(true);
-    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('should open mobile modal drawer, preserve prior body overflow, and close on Escape', async () => {

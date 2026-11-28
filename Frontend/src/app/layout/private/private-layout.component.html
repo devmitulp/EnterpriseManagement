@@ -5,22 +5,7 @@
     class="private-shell__workspace"
     [attr.inert]="layoutService.isMobileModalDrawerOpen() ? '' : null"
   >
-    <!-- Future Integration Point (Phase 1.3.4): PrivateHeaderComponent -->
-    @if (layoutService.isMobileViewport()) {
-      <div class="private-shell__mobile-bar d-md-none">
-        <button
-          #mobileMenuTrigger
-          type="button"
-          class="private-shell__mobile-trigger"
-          aria-controls="private-sidebar"
-          [attr.aria-expanded]="layoutService.isMobileModalDrawerOpen()"
-          aria-label="Open navigation menu"
-          (click)="onOpenMobileDrawer()"
-        >
-          <fa-icon [icon]="faBars" aria-hidden="true" />
-        </button>
-      </div>
-    }
+    <app-private-header />
 
     <main class="private-shell__main" id="main-content" tabindex="-1">
       <div class="private-shell__content container-fluid">

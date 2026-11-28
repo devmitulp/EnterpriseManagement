@@ -25,24 +25,6 @@
       }
     </a>
 
-    @if (layoutService.isDesktopViewport()) {
-      <button
-        type="button"
-        class="sidebar__toggle"
-        [attr.aria-expanded]="!layoutService.isDesktopSidebarCollapsed()"
-        aria-controls="private-sidebar-nav"
-        [attr.aria-label]="
-          layoutService.isDesktopSidebarCollapsed() ? 'Expand sidebar' : 'Collapse sidebar'
-        "
-        (click)="onToggleDesktopCollapse()"
-      >
-        <fa-icon
-          [icon]="layoutService.isDesktopSidebarCollapsed() ? faChevronRight : faChevronLeft"
-          aria-hidden="true"
-        />
-      </button>
-    }
-
     @if (isMobileModalOpen()) {
       <button
         #mobileCloseBtn

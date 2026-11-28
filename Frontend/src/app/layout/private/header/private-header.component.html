@@ -1,0 +1,278 @@
+<header class="header">
+  <div class="header__bar d-flex align-items-center justify-content-between gap-2">
+    <!-- Left Zone: Navigation Controls & Route Breadcrumb -->
+    <div class="header__left d-flex align-items-center gap-2 min-w-0 flex-grow-1">
+      @if (layoutService.isDesktopViewport()) {
+        <button
+          type="button"
+          class="header__icon-btn header__sidebar-toggle"
+          aria-controls="private-sidebar-nav"
+          [attr.aria-expanded]="!layoutService.isDesktopSidebarCollapsed()"
+          [attr.aria-label]="
+            layoutService.isDesktopSidebarCollapsed() ? 'Expand sidebar' : 'Collapse sidebar'
+          "
+          [pTooltip]="
+            layoutService.isDesktopSidebarCollapsed() ? 'Expand sidebar' : 'Collapse sidebar'
+          "
+          tooltipPosition="bottom"
+          (click)="onToggleDesktopSidebar()"
+        >
+          <fa-icon
+            [icon]="layoutService.isDesktopSidebarCollapsed() ? faIndent : faOutdent"
+            aria-hidden="true"
+          />
+        </button>
+      }
+
+      @if (layoutService.isMobileViewport()) {
+        <button
+          #mobileMenuTrigger
+          type="button"
+          class="header__icon-btn header__mobile-trigger"
+          aria-controls="private-sidebar"
+          [attr.aria-expanded]="layoutService.isMobileModalDrawerOpen()"
+          aria-label="Open navigation menu"
+          (click)="onOpenMobileDrawer()"
+        >
+          <fa-icon [icon]="faBars" aria-hidden="true" />
+        </button>
+      }
+
+      <nav class="header__breadcrumb d-none d-md-block" aria-label="Breadcrumb">
+        <ol class="header__breadcrumb-list d-flex align-items-center gap-2 m-0 p-0">
+          <li class="header__breadcrumb-group">
+            {{ breadcrumb().group }}
+          </li>
+          <li class="header__breadcrumb-sep" aria-hidden="true">
+            <fa-icon [icon]="faChevronRight" />
+          </li>
+          <li class="header__breadcrumb-current em-truncate" aria-current="page">
+            {{ breadcrumb().page }}
+          </li>
+        </ol>
+      </nav>
+    </div>
+
+    <!-- Center Zone: Global Search Entry (Desktop / Tablet) -->
+    <form
+      class="header__search d-none d-md-flex align-items-center flex-shrink-0 position-relative"
+      role="search"
+      (submit)="$event.preventDefault()"
+    >
+      <fa-icon [icon]="faMagnifyingGlass" class="header__search-icon" aria-hidden="true" />
+      <input
+        type="search"
+        class="header__search-input"
+        aria-label="Search workspace"
+        placeholder="Search..."
+      />
+    </form>
+
+    <!-- Right Zone: Search (Mobile), AI Entry, Flag-Only Language, Notifications, Theme, Account -->
+    <div class="header__actions d-flex align-items-center gap-1 flex-shrink-0">
+      @if (layoutService.isMobileViewport()) {
+        <button
+          type="button"
+          class="header__icon-btn header__mobile-search-btn"
+          [attr.aria-expanded]="isMobileSearchOpen()"
+          aria-controls="header-mobile-search"
+          aria-label="Toggle search"
+          (click)="onToggleMobileSearch()"
+        >
+          <fa-icon [icon]="faMagnifyingGlass" aria-hidden="true" />
+        </button>
+      }
+
+      <a
+        routerLink="/ai-assistant"
+        class="header__icon-btn header__ai-entry"
+        aria-label="AI Business Assistant"
+        pTooltip="AI Business Assistant"
+        tooltipPosition="bottom"
+        (click)="onCloseMenus()"
+      >
+        <fa-icon [icon]="faBrain" aria-hidden="true" />
+      </a>
+
+      <!-- Universal Flag-Only Language Selector -->
+      <div class="header__menu-wrap position-relative">
+        <button
+          #langTrigger
+          type="button"
+          class="header__icon-btn header__lang-trigger"
+          aria-haspopup="menu"
+          [attr.aria-expanded]="activeMenu() === 'language'"
+          [attr.aria-label]="'Language: ' + currentLanguage().name"
+          [pTooltip]="'Language: ' + currentLanguage().name"
+          tooltipPosition="bottom"
+          (click)="onToggleMenu('language')"
+          (keydown)="onTriggerKeydown($event, 'language')"
+        >
+          <img
+            [src]="currentLanguage().flagSrc"
+            alt=""
+            [attr.width]="currentLanguage().flagWidth"
+            [attr.height]="currentLanguage().flagHeight"
+            class="header__flag"
+            aria-hidden="true"
+          />
+        </button>
+
+        @if (activeMenu() === 'language') {
+          <div
+            #activeDropdown
+            class="header__dropdown"
+            role="menu"
+            tabindex="-1"
+            aria-label="Language selection"
+            (keydown)="onMenuKeydown($event)"
+          >
+            @for (lang of languageOptions; track lang.code) {
+              <button
+                type="button"
+                class="header__dropdown-item d-flex align-items-center justify-content-between gap-2"
+                role="menuitemradio"
+                [attr.aria-checked]="selectedLanguage() === lang.code"
+                [class.is-selected]="selectedLanguage() === lang.code"
+                (click)="onSelectLanguage(lang.code)"
+              >
+                <span class="d-flex align-items-center gap-2">
+                  <img
+                    [src]="lang.flagSrc"
+                    alt=""
+                    [attr.width]="lang.flagWidth"
+                    [attr.height]="lang.flagHeight"
+                    class="header__flag"
+                    aria-hidden="true"
+                  />
+                  <span>{{ lang.name }}</span>
+                </span>
+                @if (selectedLanguage() === lang.code) {
+                  <fa-icon [icon]="faCheck" class="header__check" aria-hidden="true" />
+                }
+              </button>
+            }
+          </div>
+        }
+      </div>
+
+      <!-- Notifications Empty-State Disclosure -->
+      <div class="header__menu-wrap position-relative">
+        <button
+          #notifTrigger
+          type="button"
+          class="header__icon-btn"
+          aria-controls="header-notifications-panel"
+          [attr.aria-expanded]="activeMenu() === 'notifications'"
+          aria-label="Notifications"
+          pTooltip="Notifications"
+          tooltipPosition="bottom"
+          (click)="onToggleMenu('notifications')"
+        >
+          <fa-icon [icon]="faBell" aria-hidden="true" />
+        </button>
+
+        @if (activeMenu() === 'notifications') {
+          <div
+            id="header-notifications-panel"
+            class="header__dropdown header__dropdown--wide"
+            role="region"
+            aria-label="Notifications"
+          >
+            <p class="header__dropdown-empty m-0">No notifications available.</p>
+          </div>
+        }
+      </div>
+
+      <!-- Theme Switcher Integration Point (Implementation deferred to Phase 1.4) -->
+      <button
+        type="button"
+        class="header__icon-btn"
+        aria-label="Theme switcher (available in Phase 1.4)"
+        pTooltip="Theme switcher (Phase 1.4)"
+        tooltipPosition="bottom"
+        [attr.aria-disabled]="true"
+      >
+        <fa-icon [icon]="faSun" aria-hidden="true" />
+      </button>
+
+      <!-- Account / Profile Menu -->
+      <div class="header__menu-wrap position-relative">
+        <button
+          #profileTrigger
+          type="button"
+          class="header__action-btn d-flex align-items-center gap-2"
+          aria-haspopup="menu"
+          [attr.aria-expanded]="activeMenu() === 'profile'"
+          aria-label="Account menu"
+          (click)="onToggleMenu('profile')"
+          (keydown)="onTriggerKeydown($event, 'profile')"
+        >
+          <fa-icon [icon]="faCircleUser" class="header__avatar-icon" aria-hidden="true" />
+          <span class="header__account-label d-none d-lg-inline">Account</span>
+          <fa-icon
+            [icon]="faChevronDown"
+            class="header__caret d-none d-lg-inline"
+            aria-hidden="true"
+          />
+        </button>
+
+        @if (activeMenu() === 'profile') {
+          <div
+            #activeDropdown
+            class="header__dropdown header__dropdown--wide"
+            role="menu"
+            tabindex="-1"
+            aria-label="Account options"
+            (keydown)="onMenuKeydown($event)"
+          >
+            <p class="header__dropdown-note m-0">
+              Authentication is not yet enabled in this preview.
+            </p>
+            <a
+              routerLink="/settings"
+              class="header__dropdown-item"
+              role="menuitem"
+              (click)="onCloseMenus()"
+            >
+              Application Settings
+            </a>
+          </div>
+        }
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Breadcrumb Strip (<768px) -->
+  @if (layoutService.isMobileViewport()) {
+    <nav class="header__mobile-crumb" aria-label="Breadcrumb">
+      <ol class="header__breadcrumb-list d-flex align-items-center gap-1 m-0 p-0">
+        <li class="header__breadcrumb-group">{{ breadcrumb().group }}</li>
+        <li class="header__breadcrumb-sep" aria-hidden="true">
+          <fa-icon [icon]="faChevronRight" />
+        </li>
+        <li class="header__breadcrumb-current em-truncate" aria-current="page">
+          {{ breadcrumb().page }}
+        </li>
+      </ol>
+    </nav>
+  }
+
+  <!-- Expandable Search Bar on Mobile -->
+  @if (layoutService.isMobileViewport() && isMobileSearchOpen()) {
+    <form
+      id="header-mobile-search"
+      class="header__mobile-search d-flex align-items-center position-relative"
+      role="search"
+      (submit)="$event.preventDefault()"
+    >
+      <fa-icon [icon]="faMagnifyingGlass" class="header__search-icon" aria-hidden="true" />
+      <input
+        type="search"
+        class="header__search-input"
+        aria-label="Search workspace"
+        placeholder="Search..."
+      />
+    </form>
+  }
+</header>
