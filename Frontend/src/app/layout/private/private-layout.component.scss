@@ -16,6 +16,37 @@
     min-height: 100vh;
   }
 
+  &__mobile-bar {
+    display: flex;
+    align-items: center;
+    min-height: var(--em-layout-header-height);
+    padding-inline: $spacing-4;
+    background-color: var(--em-bg-header);
+    border-bottom: 1px solid var(--em-border-color);
+  }
+
+  &__mobile-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--em-border-color);
+    border-radius: $radius-md;
+    background-color: transparent;
+    color: var(--em-text-primary);
+    cursor: pointer;
+
+    &:hover {
+      background-color: var(--em-bg-hover);
+    }
+
+    &:focus-visible {
+      outline: 2px solid #0d9488;
+      outline-offset: 2px;
+    }
+  }
+
   &__main {
     flex: 1 1 auto;
     width: 100%;

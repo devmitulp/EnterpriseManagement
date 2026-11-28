@@ -1,0 +1,91 @@
+@if (isMobileModalOpen()) {
+  <div class="sidebar__backdrop" aria-hidden="true" (click)="onCloseMobileDrawer()"></div>
+}
+
+<aside
+  #sidebarAside
+  id="private-sidebar"
+  class="sidebar"
+  [class.is-compact]="isCompact() && !isMobileModalOpen()"
+  [class.is-mobile-open]="isMobileModalOpen()"
+  [attr.role]="isMobileModalOpen() ? 'dialog' : null"
+  [attr.aria-modal]="isMobileModalOpen() ? 'true' : null"
+  [attr.aria-label]="isMobileModalOpen() ? 'Primary navigation' : 'Application sidebar'"
+>
+  <div class="sidebar__header">
+    <a
+      routerLink="/dashboard"
+      class="sidebar__brand"
+      aria-label="EnterpriseManagement Home"
+      (click)="onNavItemClick()"
+    >
+      <span class="sidebar__brand-mark" aria-hidden="true">EM</span>
+      @if (!isCompact() || isMobileModalOpen()) {
+        <span class="sidebar__brand-title">EnterpriseManagement</span>
+      }
+    </a>
+
+    @if (layoutService.isDesktopViewport()) {
+      <button
+        type="button"
+        class="sidebar__toggle"
+        [attr.aria-expanded]="!layoutService.isDesktopSidebarCollapsed()"
+        aria-controls="private-sidebar-nav"
+        [attr.aria-label]="
+          layoutService.isDesktopSidebarCollapsed() ? 'Expand sidebar' : 'Collapse sidebar'
+        "
+        (click)="onToggleDesktopCollapse()"
+      >
+        <fa-icon
+          [icon]="layoutService.isDesktopSidebarCollapsed() ? faChevronRight : faChevronLeft"
+          aria-hidden="true"
+        />
+      </button>
+    }
+
+    @if (isMobileModalOpen()) {
+      <button
+        #mobileCloseBtn
+        type="button"
+        class="sidebar__close"
+        aria-label="Close navigation menu"
+        (click)="onCloseMobileDrawer()"
+      >
+        <fa-icon [icon]="faXmark" aria-hidden="true" />
+      </button>
+    }
+  </div>
+
+  <nav id="private-sidebar-nav" class="sidebar__nav" aria-label="Primary navigation">
+    @for (group of navigationGroups; track group.id) {
+      <div class="sidebar__group">
+        @if (!isCompact() || isMobileModalOpen()) {
+          <span class="sidebar__group-header">{{ group.header }}</span>
+        }
+
+        <ul class="sidebar__list">
+          @for (item of group.items; track item.id) {
+            <li class="sidebar__item">
+              <a
+                class="sidebar__link"
+                [routerLink]="item.route"
+                routerLinkActive="is-active"
+                [routerLinkActiveOptions]="{ exact: false }"
+                ariaCurrentWhenActive="page"
+                [pTooltip]="isCompact() && !isMobileModalOpen() ? item.label : ''"
+                tooltipPosition="right"
+                [attr.aria-label]="item.label"
+                (click)="onNavItemClick()"
+              >
+                <fa-icon [icon]="item.icon" class="sidebar__icon" aria-hidden="true" />
+                @if (!isCompact() || isMobileModalOpen()) {
+                  <span class="sidebar__label">{{ item.label }}</span>
+                }
+              </a>
+            </li>
+          }
+        </ul>
+      </div>
+    }
+  </nav>
+</aside>
