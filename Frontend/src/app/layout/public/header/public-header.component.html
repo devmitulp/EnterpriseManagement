@@ -1,0 +1,75 @@
+<header class="public-header">
+  <div
+    class="public-header__inner container-fluid d-flex align-items-center justify-content-between gap-2"
+  >
+    <a
+      routerLink="/auth/login"
+      class="public-header__brand d-flex align-items-center gap-2 min-w-0"
+      aria-label="EnterpriseManagement Home"
+    >
+      <span class="public-header__brand-mark" aria-hidden="true">EM</span>
+      <span class="public-header__brand-title em-truncate">EnterpriseManagement</span>
+    </a>
+
+    <div class="public-header__lang position-relative flex-shrink-0">
+      <button
+        #langTrigger
+        type="button"
+        class="public-header__lang-btn d-inline-flex align-items-center justify-content-center"
+        aria-haspopup="menu"
+        [attr.aria-expanded]="isMenuOpen()"
+        [attr.aria-label]="'Language: ' + currentLanguage().name"
+        [pTooltip]="'Language: ' + currentLanguage().name"
+        tooltipPosition="bottom"
+        (click)="onToggleMenu()"
+        (keydown)="onTriggerKeydown($event)"
+      >
+        <img
+          [src]="currentLanguage().flagSrc"
+          alt=""
+          [attr.width]="currentLanguage().flagWidth"
+          [attr.height]="currentLanguage().flagHeight"
+          class="public-header__flag"
+          aria-hidden="true"
+        />
+      </button>
+
+      @if (isMenuOpen()) {
+        <div
+          #langMenu
+          class="public-header__dropdown"
+          role="menu"
+          tabindex="-1"
+          aria-label="Language selection"
+          (keydown)="onMenuKeydown($event)"
+        >
+          @for (lang of languageOptions; track lang.code) {
+            <button
+              type="button"
+              class="public-header__dropdown-item d-flex align-items-center justify-content-between gap-2"
+              role="menuitemradio"
+              [attr.aria-checked]="selectedLanguage() === lang.code"
+              [class.is-selected]="selectedLanguage() === lang.code"
+              (click)="onSelectLanguage(lang.code)"
+            >
+              <span class="d-flex align-items-center gap-2">
+                <img
+                  [src]="lang.flagSrc"
+                  alt=""
+                  [attr.width]="lang.flagWidth"
+                  [attr.height]="lang.flagHeight"
+                  class="public-header__flag"
+                  aria-hidden="true"
+                />
+                <span>{{ lang.name }}</span>
+              </span>
+              @if (selectedLanguage() === lang.code) {
+                <fa-icon [icon]="faCheck" class="public-header__check" aria-hidden="true" />
+              }
+            </button>
+          }
+        </div>
+      }
+    </div>
+  </div>
+</header>

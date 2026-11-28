@@ -3,19 +3,41 @@ import { Routes } from '@angular/router';
 /**
  * Application Routes
  *
- * NOTE (Phase 1.3.2):
- * - Root redirect (`''` -> `'dashboard'`) is strictly preview-only for Private Layout verification.
- * - Private Layout routes are unguarded layout-preview routes until Authentication (`AuthService`)
- *   and route guards (`authGuard`, `permissionGuard`) are implemented.
- * - `/auth/login` and `/error` are intentionally deferred because Public Layout and authentication
- *   are outside Phase 1.3.2 scope.
- * - Unknown URLs (`**`) resolve to `'not-found'`.
+ * NOTE (Phase 1.3.5):
+ * - Root entry (`''`) defaults to `/auth/login` inside `PublicLayoutComponent`.
+ * - `/auth/login`, `/not-found`, and `/error` currently render via the reusable
+ *   `FeaturePlaceholderComponent` until Login UI, Authentication, and dedicated
+ *   error views are implemented in their respective roadmap phases.
+ * - Private Layout routes remain unguarded layout-preview routes until
+ *   Authentication (`AuthService`) and route guards (`authGuard`, `permissionGuard`)
+ *   are implemented.
  */
 export const routes: Routes = [
   {
     path: '',
     pathMatch: 'full',
-    redirectTo: 'dashboard',
+    redirectTo: 'auth/login',
+  },
+  {
+    path: 'auth',
+    loadComponent: () =>
+      import('@layout/public/public-layout.component').then((m) => m.PublicLayoutComponent),
+    children: [
+      {
+        path: '',
+        pathMatch: 'full',
+        redirectTo: 'login',
+      },
+      {
+        path: 'login',
+        loadComponent: () =>
+          import('@shared/components/feature-placeholder/feature-placeholder.component').then(
+            (m) => m.FeaturePlaceholderComponent,
+          ),
+        data: { moduleName: 'Sign In', groupName: 'Authentication' },
+        title: 'Sign In — EnterpriseManagement',
+      },
+    ],
   },
   {
     path: '',
@@ -112,14 +134,37 @@ export const routes: Routes = [
         data: { moduleName: 'Application Settings', groupName: 'Administration' },
         title: 'Application Settings — EnterpriseManagement',
       },
+    ],
+  },
+  {
+    path: 'not-found',
+    loadComponent: () =>
+      import('@layout/public/public-layout.component').then((m) => m.PublicLayoutComponent),
+    children: [
       {
-        path: 'not-found',
+        path: '',
         loadComponent: () =>
           import('@shared/components/feature-placeholder/feature-placeholder.component').then(
             (m) => m.FeaturePlaceholderComponent,
           ),
         data: { moduleName: 'Page Not Found', groupName: 'Application', isNotFound: true },
         title: 'Page Not Found — EnterpriseManagement',
+      },
+    ],
+  },
+  {
+    path: 'error',
+    loadComponent: () =>
+      import('@layout/public/public-layout.component').then((m) => m.PublicLayoutComponent),
+    children: [
+      {
+        path: '',
+        loadComponent: () =>
+          import('@shared/components/feature-placeholder/feature-placeholder.component').then(
+            (m) => m.FeaturePlaceholderComponent,
+          ),
+        data: { moduleName: 'Application Error', groupName: 'Application' },
+        title: 'Application Error — EnterpriseManagement',
       },
     ],
   },

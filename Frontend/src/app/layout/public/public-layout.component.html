@@ -1,0 +1,15 @@
+<div class="public-shell d-flex flex-column min-vh-100">
+  <app-public-header />
+
+  <main
+    class="public-shell__main flex-grow-1 d-flex flex-column"
+    id="public-main-content"
+    tabindex="-1"
+  >
+    <div class="public-shell__content container-fluid flex-grow-1">
+      <router-outlet />
+    </div>
+  </main>
+
+  <app-public-footer />
+</div>
