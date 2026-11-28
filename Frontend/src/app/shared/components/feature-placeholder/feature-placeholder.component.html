@@ -1,0 +1,18 @@
+<section class="feature-placeholder" aria-labelledby="placeholder-heading">
+  @if (groupName()) {
+    <p class="feature-placeholder__eyebrow mb-1">{{ groupName() }}</p>
+  }
+  <h1 class="feature-placeholder__title mb-2" id="placeholder-heading">
+    {{ moduleName() }}
+  </h1>
+  @if (isNotFound()) {
+    <p class="feature-placeholder__description mb-0">
+      The requested route does not match any configured layout preview path.
+    </p>
+  } @else {
+    <p class="feature-placeholder__description mb-0">
+      Unguarded layout-preview route for shell verification. Business module implementation is
+      scheduled for its designated roadmap phase.
+    </p>
+  }
+</section>

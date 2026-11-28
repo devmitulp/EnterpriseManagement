@@ -1,3 +1,6 @@
 {
-  "angular.inlayHints.parameterHints.suppressWhenArgumentMatchesName": true
+  "angular.inlayHints.parameterHints.suppressWhenArgumentMatchesName": true,
+  "csharp-dev-tools.solutionViewer.selectedWorkspaceSolutions": [
+    "Backend/EnterpriseManagement.sln"
+  ]
 }

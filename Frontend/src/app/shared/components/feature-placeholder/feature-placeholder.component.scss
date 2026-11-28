@@ -1,0 +1,26 @@
+@use "../../../../assets/styles/variables" as *;
+@use "../../../../assets/styles/mixins" as *;
+
+.feature-placeholder {
+  @include card-surface;
+  padding: $spacing-6;
+
+  &__eyebrow {
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--em-text-muted);
+  }
+
+  &__title {
+    font-size: 1.5rem;
+    font-weight: 600;
+    color: var(--em-text-primary);
+  }
+
+  &__description {
+    font-size: 0.875rem;
+    color: var(--em-text-secondary);
+  }
+}
