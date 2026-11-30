@@ -22,11 +22,13 @@ import {
   faCircleUser,
   faIndent,
   faMagnifyingGlass,
+  faMoon,
   faOutdent,
   faSun,
 } from '@fortawesome/free-solid-svg-icons';
 import { Tooltip } from 'primeng/tooltip';
 import { filter, map, startWith } from 'rxjs';
+import { ThemeService } from '@core/theme/theme.service';
 import { PRIVATE_NAVIGATION_GROUPS } from '../../config/private-navigation.config';
 import { LayoutService } from '../../services/layout.service';
 
@@ -68,6 +70,7 @@ const MENU_ITEM_SELECTOR = '[role="menuitem"], [role="menuitemradio"]';
 })
 export class PrivateHeaderComponent {
   protected readonly layoutService = inject(LayoutService);
+  protected readonly themeService = inject(ThemeService);
   private readonly router = inject(Router);
   private readonly activatedRoute = inject(ActivatedRoute);
   private readonly elementRef = inject(ElementRef<HTMLElement>);
@@ -89,6 +92,7 @@ export class PrivateHeaderComponent {
   protected readonly faMagnifyingGlass = faMagnifyingGlass;
   protected readonly faBrain = faBrain;
   protected readonly faBell = faBell;
+  protected readonly faMoon = faMoon;
   protected readonly faSun = faSun;
   protected readonly faCircleUser = faCircleUser;
 

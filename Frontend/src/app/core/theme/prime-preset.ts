@@ -8,30 +8,23 @@ import Aura from '@primeuix/themes/aura';
 /**
  * EnterprisePreset
  *
- * Formally aligns PrimeNG's Aura preset design tokens with the EnterpriseManagement
- * design system, ensuring unified palette, surface, text, and border tokens
- * across both Light and Dark color schemes.
- *
- * Note on Token Relationship:
- * `definePreset` sets PrimeNG's internal semantic tokens (e.g. `{blue.600}`, `{slate.*}`),
- * which generate PrimeNG's `--p-*` CSS variables. It does NOT create direct runtime CSS
- * aliases to `--em-*` (e.g. `--p-primary-color: var(--em-color-primary)`).
- * Runtime synchronization is maintained via shared design tokens and selector alignment.
+ * Aligns PrimeNG's Aura preset semantic tokens with EnterpriseManagement's
+ * Nordic Light & Midnight Dark Teal design system across Light and Dark schemes.
  */
 export const EnterprisePreset = definePreset(Aura, {
   semantic: {
     primary: {
-      50: '{blue.50}',
-      100: '{blue.100}',
-      200: '{blue.200}',
-      300: '{blue.300}',
-      400: '{blue.400}',
-      500: '{blue.500}',
-      600: '{blue.600}',
-      700: '{blue.700}',
-      800: '{blue.800}',
-      900: '{blue.900}',
-      950: '{blue.950}',
+      50: '{teal.50}',
+      100: '{teal.100}',
+      200: '{teal.200}',
+      300: '{teal.300}',
+      400: '{teal.400}',
+      500: '{teal.500}',
+      600: '{teal.600}',
+      700: '{teal.700}',
+      800: '{teal.800}',
+      900: '{teal.900}',
+      950: '{teal.950}',
     },
     colorScheme: {
       light: {
@@ -50,23 +43,43 @@ export const EnterprisePreset = definePreset(Aura, {
           950: '{slate.950}',
         },
         primary: {
-          color: '{blue.600}',
+          color: '#0d9488',
           contrastColor: '#ffffff',
-          hoverColor: '{blue.700}',
-          activeColor: '{blue.800}',
+          hoverColor: '#0f766e',
+          activeColor: '#115e59',
         },
         text: {
-          color: '{slate.900}',
-          hoverColor: '{slate.950}',
-          mutedColor: '{slate.500}',
-          hoverMutedColor: '{slate.600}',
+          color: '#0f172a',
+          hoverColor: '#0f172a',
+          mutedColor: '#64748b',
+          hoverMutedColor: '#475569',
         },
         content: {
           background: '#ffffff',
-          hoverBackground: '{slate.100}',
-          borderColor: '{slate.200}',
-          color: '{slate.900}',
-          hoverColor: '{slate.950}',
+          hoverBackground: '#f1f5f9',
+          borderColor: '#e2e8f0',
+          color: '#0f172a',
+          hoverColor: '#0f172a',
+        },
+        formField: {
+          background: '#ffffff',
+          borderColor: '#e2e8f0',
+          hoverBorderColor: '#cbd5e1',
+          focusBorderColor: '#0d9488',
+          color: '#0f172a',
+          placeholderColor: '#64748b',
+        },
+        overlay: {
+          popover: {
+            background: '#ffffff',
+            borderColor: '#e2e8f0',
+            color: '#0f172a',
+          },
+          modal: {
+            background: '#ffffff',
+            borderColor: '#e2e8f0',
+            color: '#0f172a',
+          },
         },
       },
       dark: {
@@ -85,23 +98,43 @@ export const EnterprisePreset = definePreset(Aura, {
           950: '{slate.50}',
         },
         primary: {
-          color: '{blue.500}',
+          color: '#14b8a6',
           contrastColor: '#0f172a',
-          hoverColor: '{blue.400}',
-          activeColor: '{blue.600}',
+          hoverColor: '#2dd4bf',
+          activeColor: '#0d9488',
         },
         text: {
-          color: '{slate.50}',
+          color: '#f8fafc',
           hoverColor: '#ffffff',
-          mutedColor: '{slate.400}',
-          hoverMutedColor: '{slate.300}',
+          mutedColor: '#94a3b8',
+          hoverMutedColor: '#cbd5e1',
         },
         content: {
-          background: '{slate.800}',
-          hoverBackground: '{slate.700}',
-          borderColor: '{slate.700}',
-          color: '{slate.50}',
+          background: '#111c44',
+          hoverBackground: '#1e293b',
+          borderColor: '#1e293b',
+          color: '#f8fafc',
           hoverColor: '#ffffff',
+        },
+        formField: {
+          background: '#162038',
+          borderColor: '#1e293b',
+          hoverBorderColor: '#334155',
+          focusBorderColor: '#14b8a6',
+          color: '#f8fafc',
+          placeholderColor: '#94a3b8',
+        },
+        overlay: {
+          popover: {
+            background: '#162038',
+            borderColor: '#1e293b',
+            color: '#f8fafc',
+          },
+          modal: {
+            background: '#111c44',
+            borderColor: '#1e293b',
+            color: '#f8fafc',
+          },
         },
       },
     },

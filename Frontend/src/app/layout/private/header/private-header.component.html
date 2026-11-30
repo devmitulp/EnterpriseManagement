@@ -184,16 +184,17 @@
         }
       </div>
 
-      <!-- Theme Switcher Integration Point (Implementation deferred to Phase 1.4) -->
+      <!-- Theme Switcher -->
       <button
         type="button"
-        class="header__icon-btn"
-        aria-label="Theme switcher (available in Phase 1.4)"
-        pTooltip="Theme switcher (Phase 1.4)"
+        class="header__icon-btn header__theme-toggle"
+        [attr.aria-pressed]="themeService.isDark()"
+        [attr.aria-label]="themeService.isDark() ? 'Switch to light theme' : 'Switch to dark theme'"
+        [pTooltip]="themeService.isDark() ? 'Switch to light theme' : 'Switch to dark theme'"
         tooltipPosition="bottom"
-        [attr.aria-disabled]="true"
+        (click)="themeService.toggleTheme()"
       >
-        <fa-icon [icon]="faSun" aria-hidden="true" />
+        <fa-icon [icon]="themeService.isDark() ? faSun : faMoon" aria-hidden="true" />
       </button>
 
       <!-- Account / Profile Menu -->

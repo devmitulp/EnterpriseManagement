@@ -1,5 +1,5 @@
 // -----------------------------------------------------------------------------
-// EnterpriseManagement Design System — Theme Definitions
+// EnterpriseManagement Design System — Centralized Runtime Theme Definitions
 // -----------------------------------------------------------------------------
 
 // =============================================================================
@@ -14,146 +14,182 @@
 }
 
 // =============================================================================
-// Light Theme (Default)
+// Light Theme — Nordic Light (Default)
 // =============================================================================
 :root,
 [data-theme="light"] {
-  // Brand Colors
-  --em-color-primary: #2563eb;
-  --em-color-primary-hover: #1d4ed8;
-  --em-color-primary-active: #1e40af;
-  --em-color-primary-light: #eff6ff;
+  color-scheme: light;
+
+  // Brand Colors (Teal)
+  --em-color-primary: #0d9488;
+  --em-color-primary-hover: #0f766e;
+  --em-color-primary-active: #115e59;
+  --em-color-primary-light: #ccfbf1;
+  --em-color-primary-soft: rgba(204, 251, 241, 0.8);
+  --em-color-primary-text: #0f766e;
   --em-color-secondary: #475569;
   --em-color-secondary-hover: #334155;
   --em-color-secondary-light: #f1f5f9;
-  --em-color-accent: #0ea5e9;
-  --em-color-accent-light: #f0f9ff;
+  --em-color-accent: #14b8a6;
+  --em-color-accent-light: #f0fdfa;
 
   // Semantic Colors
   --em-color-success: #10b981;
   --em-color-success-hover: #059669;
-  --em-color-success-light: #ecfdf5;
+  --em-color-success-light: #d1fae5;
   --em-color-success-border: #a7f3d0;
+  --em-color-success-text: #065f46;
 
   --em-color-warning: #f59e0b;
   --em-color-warning-hover: #d97706;
-  --em-color-warning-light: #fffbeb;
+  --em-color-warning-light: #fef3c7;
   --em-color-warning-border: #fde68a;
+  --em-color-warning-text: #92400e;
 
   --em-color-danger: #ef4444;
   --em-color-danger-hover: #dc2626;
-  --em-color-danger-light: #fef2f2;
+  --em-color-danger-light: #fee2e2;
   --em-color-danger-border: #fecaca;
+  --em-color-danger-text: #991b1b;
 
-  --em-color-info: #0284c7;
-  --em-color-info-hover: #0369a1;
-  --em-color-info-light: #f0f9ff;
-  --em-color-info-border: #bae6fd;
+  --em-color-info: #3b82f6;
+  --em-color-info-hover: #2563eb;
+  --em-color-info-light: #dbeafe;
+  --em-color-info-border: #bfdbfe;
+  --em-color-info-text: #1e40af;
 
-  // Background & Surface Colors
+  // Application & Surface Colors
   --em-bg-app: #f8fafc;
   --em-bg-surface: #ffffff;
+  --em-bg-secondary: #f1f5f9;
   --em-bg-card: #ffffff;
   --em-bg-sidebar: #ffffff;
   --em-bg-header: #ffffff;
   --em-bg-footer: #ffffff;
   --em-bg-elevated: #ffffff;
+  --em-bg-overlay: rgba(15, 23, 42, 0.5);
   --em-bg-input: #ffffff;
   --em-bg-muted: #f1f5f9;
-  --em-bg-hover: #f1f5f9;
 
-  // Text & Neutral Colors
+  // Interactive Surface States
+  --em-bg-hover: #f1f5f9;
+  --em-bg-active: #e2e8f0;
+  --em-bg-selected: rgba(204, 251, 241, 0.8);
+  --em-bg-disabled: #f1f5f9;
+
+  // Typography Colors
   --em-text-primary: #0f172a;
   --em-text-secondary: #475569;
   --em-text-muted: #64748b;
   --em-text-disabled: #94a3b8;
   --em-text-inverse: #ffffff;
+  --em-text-link: #0f766e;
+  --em-text-link-hover: #115e59;
 
   // Border & Divider Colors
   --em-border-color: #e2e8f0;
+  --em-border-color-strong: #cbd5e1;
   --em-border-color-subtle: #f1f5f9;
-  --em-border-color-focus: #3b82f6;
+  --em-border-color-focus: #0d9488;
   --em-divider-color: #e2e8f0;
 
   // Elevation & Shadows
-  --em-shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --em-shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1);
-  --em-shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
-  --em-shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
-  --em-shadow-xl: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+  --em-shadow-xs: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+  --em-shadow-sm: 0 1px 3px 0 rgba(15, 23, 42, 0.08), 0 1px 2px -1px rgba(15, 23, 42, 0.06);
+  --em-shadow-md: 0 4px 6px -1px rgba(15, 23, 42, 0.08), 0 2px 4px -2px rgba(15, 23, 42, 0.06);
+  --em-shadow-lg: 0 10px 15px -3px rgba(15, 23, 42, 0.1), 0 4px 6px -4px rgba(15, 23, 42, 0.06);
+  --em-shadow-xl: 0 20px 25px -5px rgba(15, 23, 42, 0.12), 0 8px 10px -6px rgba(15, 23, 42, 0.08);
 
   // Focus Ring
-  --em-focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #2563eb;
+  --em-focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #0d9488;
 }
 
 // =============================================================================
-// Dark Theme
+// Dark Theme — Midnight Dark
 // =============================================================================
 [data-theme="dark"] {
-  // Brand Colors
-  --em-color-primary: #3b82f6;
-  --em-color-primary-hover: #60a5fa;
-  --em-color-primary-active: #2563eb;
-  --em-color-primary-light: rgba(59, 130, 246, 0.15);
+  color-scheme: dark;
+
+  // Brand Colors (Luminous Teal)
+  --em-color-primary: #14b8a6;
+  --em-color-primary-hover: #2dd4bf;
+  --em-color-primary-active: #0d9488;
+  --em-color-primary-light: #115e59;
+  --em-color-primary-soft: rgba(17, 94, 89, 0.4);
+  --em-color-primary-text: #2dd4bf;
   --em-color-secondary: #94a3b8;
   --em-color-secondary-hover: #cbd5e1;
   --em-color-secondary-light: rgba(148, 163, 184, 0.15);
-  --em-color-accent: #38bdf8;
-  --em-color-accent-light: rgba(56, 189, 248, 0.15);
+  --em-color-accent: #2dd4bf;
+  --em-color-accent-light: rgba(45, 212, 191, 0.15);
 
   // Semantic Colors
-  --em-color-success: #34d399;
-  --em-color-success-hover: #10b981;
-  --em-color-success-light: rgba(16, 185, 129, 0.15);
+  --em-color-success: #10b981;
+  --em-color-success-hover: #34d399;
+  --em-color-success-light: #064e3b;
   --em-color-success-border: #065f46;
+  --em-color-success-text: #6ee7b7;
 
-  --em-color-warning: #fbbf24;
-  --em-color-warning-hover: #f59e0b;
-  --em-color-warning-light: rgba(245, 158, 11, 0.15);
-  --em-color-warning-border: #78350f;
+  --em-color-warning: #f59e0b;
+  --em-color-warning-hover: #fbbf24;
+  --em-color-warning-light: #78350f;
+  --em-color-warning-border: #92400e;
+  --em-color-warning-text: #fde68a;
 
-  --em-color-danger: #f87171;
-  --em-color-danger-hover: #ef4444;
-  --em-color-danger-light: rgba(239, 68, 68, 0.15);
-  --em-color-danger-border: #7f1d1d;
+  --em-color-danger: #ef4444;
+  --em-color-danger-hover: #f87171;
+  --em-color-danger-light: #7f1d1d;
+  --em-color-danger-border: #991b1b;
+  --em-color-danger-text: #fca5a5;
 
-  --em-color-info: #38bdf8;
-  --em-color-info-hover: #0284c7;
-  --em-color-info-light: rgba(2, 132, 199, 0.15);
-  --em-color-info-border: #075985;
+  --em-color-info: #3b82f6;
+  --em-color-info-hover: #60a5fa;
+  --em-color-info-light: #1e3a8a;
+  --em-color-info-border: #1e40af;
+  --em-color-info-text: #93c5fd;
 
-  // Background & Surface Colors
-  --em-bg-app: #0f172a;
-  --em-bg-surface: #1e293b;
-  --em-bg-card: #1e293b;
-  --em-bg-sidebar: #1e293b;
-  --em-bg-header: #1e293b;
-  --em-bg-footer: #1e293b;
-  --em-bg-elevated: #334155;
-  --em-bg-input: #0f172a;
-  --em-bg-muted: #334155;
-  --em-bg-hover: #334155;
+  // Application & Surface Colors
+  --em-bg-app: #0b132b;
+  --em-bg-surface: #111c44;
+  --em-bg-secondary: #162038;
+  --em-bg-card: #111c44;
+  --em-bg-sidebar: #111c44;
+  --em-bg-header: #111c44;
+  --em-bg-footer: #111c44;
+  --em-bg-elevated: #162038;
+  --em-bg-overlay: rgba(2, 6, 23, 0.72);
+  --em-bg-input: #162038;
+  --em-bg-muted: #162038;
 
-  // Text & Neutral Colors
+  // Interactive Surface States
+  --em-bg-hover: #1e293b;
+  --em-bg-active: #273549;
+  --em-bg-selected: rgba(17, 94, 89, 0.4);
+  --em-bg-disabled: #162038;
+
+  // Typography Colors
   --em-text-primary: #f8fafc;
   --em-text-secondary: #cbd5e1;
   --em-text-muted: #94a3b8;
   --em-text-disabled: #64748b;
   --em-text-inverse: #0f172a;
+  --em-text-link: #2dd4bf;
+  --em-text-link-hover: #5eead4;
 
   // Border & Divider Colors
-  --em-border-color: #334155;
-  --em-border-color-subtle: #1e293b;
-  --em-border-color-focus: #60a5fa;
-  --em-divider-color: #334155;
+  --em-border-color: #1e293b;
+  --em-border-color-strong: #334155;
+  --em-border-color-subtle: #162038;
+  --em-border-color-focus: #14b8a6;
+  --em-divider-color: #1e293b;
 
   // Elevation & Shadows
-  --em-shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --em-shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.5), 0 1px 2px -1px rgba(0, 0, 0, 0.4);
-  --em-shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.5), 0 2px 4px -2px rgba(0, 0, 0, 0.4);
-  --em-shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.6), 0 4px 6px -4px rgba(0, 0, 0, 0.5);
-  --em-shadow-xl: 0 20px 25px -5px rgba(0, 0, 0, 0.7), 0 8px 10px -6px rgba(0, 0, 0, 0.6);
+  --em-shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.45);
+  --em-shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.55), 0 1px 2px -1px rgba(0, 0, 0, 0.45);
+  --em-shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.55), 0 2px 4px -2px rgba(0, 0, 0, 0.45);
+  --em-shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.65), 0 4px 6px -4px rgba(0, 0, 0, 0.5);
+  --em-shadow-xl: 0 20px 25px -5px rgba(0, 0, 0, 0.75), 0 8px 10px -6px rgba(0, 0, 0, 0.6);
 
   // Focus Ring
-  --em-focus-ring: 0 0 0 2px #0f172a, 0 0 0 4px #3b82f6;
+  --em-focus-ring: 0 0 0 2px #0b132b, 0 0 0 4px #14b8a6;
 }

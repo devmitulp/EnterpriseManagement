@@ -2,20 +2,14 @@
 @use "../../../../assets/styles/mixins" as *;
 
 :host {
-  --header-brand-teal: #0d9488;
-  --header-brand-teal-soft: rgba(204, 251, 241, 0.7);
-  --header-brand-teal-text: #0f766e;
+  --header-brand-teal: var(--em-color-primary);
+  --header-brand-teal-soft: var(--em-color-primary-soft);
+  --header-brand-teal-text: var(--em-color-primary-text);
 
   display: block;
   position: sticky;
   top: 0;
   z-index: $z-index-sticky;
-}
-
-:host-context([data-theme="dark"]) {
-  --header-brand-teal: #14b8a6;
-  --header-brand-teal-soft: rgba(17, 94, 89, 0.4);
-  --header-brand-teal-text: #2dd4bf;
 }
 
 .header {
