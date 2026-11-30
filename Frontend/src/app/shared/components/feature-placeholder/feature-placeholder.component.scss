@@ -3,7 +3,11 @@
 
 .feature-placeholder {
   @include card-surface;
-  padding: $spacing-6;
+  padding: $spacing-4;
+
+  @include respond-to("md") {
+    padding: $spacing-6;
+  }
 
   &__eyebrow {
     font-size: 0.75rem;
@@ -17,10 +21,12 @@
     font-size: 1.5rem;
     font-weight: 600;
     color: var(--em-text-primary);
+    overflow-wrap: break-word;
   }
 
   &__description {
     font-size: 0.875rem;
     color: var(--em-text-secondary);
+    overflow-wrap: break-word;
   }
 }

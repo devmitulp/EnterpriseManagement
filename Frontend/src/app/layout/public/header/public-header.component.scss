@@ -59,8 +59,8 @@
     transition: background-color $transition-fast;
 
     @include respond-below('md') {
-      width: 40px;
-      min-height: 40px;
+      width: 44px;
+      min-height: 44px;
     }
 
     &:hover {
@@ -81,6 +81,7 @@
     top: calc(100% + $spacing-1);
     right: 0;
     min-width: 150px;
+    max-width: calc(100vw - #{$spacing-4});
     padding: $spacing-1;
     background-color: var(--em-bg-elevated);
     border: 1px solid var(--em-border-color);
@@ -100,6 +101,10 @@
     font-size: 0.8125rem;
     text-align: left;
     cursor: pointer;
+
+    @include respond-below('md') {
+      min-height: 44px;
+    }
 
     &:hover {
       background-color: var(--em-bg-hover);
