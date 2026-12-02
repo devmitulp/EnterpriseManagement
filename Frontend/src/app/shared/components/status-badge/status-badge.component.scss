@@ -1,0 +1,41 @@
+@use "../../../../assets/styles/variables" as *;
+
+.status-badge {
+  padding: 2px $spacing-2;
+  border-radius: $radius-full;
+  border: 1px solid var(--em-border-color);
+  background-color: var(--em-bg-secondary);
+  color: var(--em-text-secondary);
+  font-size: var(--em-font-size-xs);
+  font-weight: var(--em-font-weight-semibold);
+  line-height: 1.4;
+  white-space: nowrap;
+
+  &__icon {
+    font-size: 0.6875rem;
+  }
+
+  &[data-tone="success"] {
+    background-color: var(--em-color-success-light);
+    border-color: var(--em-color-success-border);
+    color: var(--em-color-success-text);
+  }
+
+  &[data-tone="warning"] {
+    background-color: var(--em-color-warning-light);
+    border-color: var(--em-color-warning-border);
+    color: var(--em-color-warning-text);
+  }
+
+  &[data-tone="danger"] {
+    background-color: var(--em-color-danger-light);
+    border-color: var(--em-color-danger-border);
+    color: var(--em-color-danger-text);
+  }
+
+  &[data-tone="info"] {
+    background-color: var(--em-color-info-light);
+    border-color: var(--em-color-info-border);
+    color: var(--em-color-info-text);
+  }
+}

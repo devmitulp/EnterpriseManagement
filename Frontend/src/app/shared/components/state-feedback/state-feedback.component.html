@@ -1,0 +1,32 @@
+<section
+  class="state-feedback d-flex flex-column align-items-center justify-content-center text-center"
+  [attr.data-variant]="variant()"
+  [attr.role]="variant() === 'error' ? 'alert' : 'status'"
+>
+  @if (icon(); as feedbackIcon) {
+    <span
+      class="state-feedback__icon d-inline-flex align-items-center justify-content-center mb-3"
+      aria-hidden="true"
+    >
+      <fa-icon [icon]="feedbackIcon" />
+    </span>
+  }
+
+  <h2 class="state-feedback__title mb-1">{{ title() }}</h2>
+
+  @if (message()) {
+    <p class="state-feedback__message mb-0">{{ message() }}</p>
+  }
+
+  @if (actionLabel()) {
+    <button
+      pButton
+      type="button"
+      class="state-feedback__action em-touch-target mt-4"
+      [severity]="variant() === 'error' ? 'danger' : 'primary'"
+      (click)="actionClick.emit()"
+    >
+      {{ actionLabel() }}
+    </button>
+  }
+</section>

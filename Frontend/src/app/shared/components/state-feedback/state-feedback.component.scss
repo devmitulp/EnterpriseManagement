@@ -1,0 +1,39 @@
+@use "../../../../assets/styles/variables" as *;
+@use "../../../../assets/styles/mixins" as *;
+
+.state-feedback {
+  @include card-surface;
+  padding: $spacing-6 $spacing-4;
+
+  @include respond-to("md") {
+    padding: $spacing-8 $spacing-6;
+  }
+
+  &__icon {
+    width: 48px;
+    height: 48px;
+    border-radius: $radius-full;
+    background-color: var(--em-bg-secondary);
+    color: var(--em-text-muted);
+    font-size: 1.25rem;
+  }
+
+  &[data-variant="error"] &__icon {
+    background-color: var(--em-color-danger-light);
+    color: var(--em-color-danger-text);
+  }
+
+  &__title {
+    font-size: var(--em-font-size-lg);
+    font-weight: var(--em-font-weight-semibold);
+    color: var(--em-text-primary);
+    overflow-wrap: break-word;
+  }
+
+  &__message {
+    max-width: 440px;
+    font-size: var(--em-font-size-sm);
+    color: var(--em-text-secondary);
+    overflow-wrap: break-word;
+  }
+}

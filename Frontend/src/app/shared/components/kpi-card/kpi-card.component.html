@@ -1,0 +1,31 @@
+<article class="kpi-card" [attr.aria-busy]="loading()">
+  @if (loading()) {
+    <div class="d-flex flex-column gap-3" aria-hidden="true">
+      <p-skeleton width="55%" height="0.875rem" />
+      <p-skeleton width="70%" height="2rem" />
+      <p-skeleton width="40%" height="1.25rem" />
+    </div>
+  } @else {
+    <div class="d-flex align-items-start justify-content-between gap-2">
+      <div class="min-w-0">
+        <p class="kpi-card__label mb-1">{{ label() }}</p>
+        <p class="kpi-card__value mb-0">{{ value() }}</p>
+      </div>
+
+      @if (icon(); as cardIcon) {
+        <span
+          class="kpi-card__icon d-inline-flex align-items-center justify-content-center flex-shrink-0"
+          aria-hidden="true"
+        >
+          <fa-icon [icon]="cardIcon" />
+        </span>
+      }
+    </div>
+
+    @if (trendText()) {
+      <div class="mt-3">
+        <app-status-badge [label]="trendText()" [tone]="trendTone()" />
+      </div>
+    }
+  }
+</article>

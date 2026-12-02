@@ -1,0 +1,29 @@
+@use "../../../../assets/styles/variables" as *;
+
+.form-field {
+  &__label {
+    display: inline-flex;
+    align-items: center;
+    gap: $spacing-1;
+    font-size: var(--em-font-size-sm);
+    font-weight: var(--em-font-weight-medium);
+    color: var(--em-text-primary);
+  }
+
+  &__required {
+    color: var(--em-color-danger-text);
+  }
+
+  &__hint {
+    font-size: var(--em-font-size-xs);
+    color: var(--em-text-muted);
+    overflow-wrap: break-word;
+  }
+
+  &__error {
+    font-size: var(--em-font-size-xs);
+    font-weight: var(--em-font-weight-medium);
+    color: var(--em-color-danger-text);
+    overflow-wrap: break-word;
+  }
+}

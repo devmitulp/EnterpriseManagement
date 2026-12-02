@@ -1,0 +1,17 @@
+<header
+  class="page-header d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3"
+>
+  <div class="page-header__heading min-w-0">
+    @if (eyebrow()) {
+      <p class="page-header__eyebrow mb-1">{{ eyebrow() }}</p>
+    }
+    <h1 class="page-header__title mb-0">{{ title() }}</h1>
+    @if (subtitle()) {
+      <p class="page-header__subtitle mt-1 mb-0">{{ subtitle() }}</p>
+    }
+  </div>
+
+  <div class="page-header__actions d-flex flex-wrap align-items-center gap-2 flex-shrink-0">
+    <ng-content select="[pageActions]" />
+  </div>
+</header>

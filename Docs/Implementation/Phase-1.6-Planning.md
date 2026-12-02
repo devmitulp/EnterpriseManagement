@@ -219,9 +219,9 @@ Frontend/src/app/
 ---
 
 ## 10. Phase 1.6 Completion Checklist
-- [ ] All components use Angular 21 standalone architecture, `OnPush`, Signals, and `@if`/`@for`/`@switch`.
-- [ ] Zero `any` types; full Typed Reactive Forms compatibility.
-- [ ] Zero hardcoded theme colors; 100% `--em-*` and `EnterprisePreset` alignment.
-- [ ] Chart component uses native `<canvas>` + Chart.js 4.6.1 (`no p-chart`, `no ng2-charts`).
-- [ ] `format:check`, `lint`, `build:dev`, `build`, `test`, and `git diff --check` pass cleanly.
-- [ ] Existing 31 unit tests and Phase 1.5 Playwright tests remain unbroken.
+- [x] All components use Angular 21 standalone architecture, `OnPush`, Signals, and `@if`/`@for`/`@switch`.
+- [x] Zero `any` types; full Typed Reactive Forms compatibility.
+- [x] Zero hardcoded theme colors; 100% `--em-*` and `EnterprisePreset` alignment.
+- [x] Chart component uses native `<canvas>` + Chart.js 4.6.1 (`no p-chart`, `no ng2-charts`).
+- [x] `format:check`, `lint`, `build:dev`, `build`, `test -- --watch=false`, and `git diff --check` pass cleanly (`9` test files, `41/41` tests passing).
+- [x] Existing `31` unit tests remain passing alongside `10` new Phase 1.6 unit tests (Playwright E2E suite was not re-run in this turn).

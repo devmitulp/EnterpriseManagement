@@ -1,0 +1,22 @@
+<div class="form-field d-flex flex-column gap-1">
+  <label class="form-field__label" [attr.for]="forId()">
+    <span>{{ label() }}</span>
+    @if (isRequired()) {
+      <span class="form-field__required" aria-hidden="true">*</span>
+    }
+  </label>
+
+  <div class="form-field__control">
+    <ng-content />
+  </div>
+
+  @if (showError()) {
+    <p class="form-field__error mb-0" [id]="errorId()" role="alert" aria-live="polite">
+      {{ errorMessage() }}
+    </p>
+  } @else if (hint()) {
+    <p class="form-field__hint mb-0" [id]="hintId()">
+      {{ hint() }}
+    </p>
+  }
+</div>

@@ -1,0 +1,28 @@
+@use "../../../../assets/styles/variables" as *;
+
+.page-header {
+  margin-bottom: $spacing-6;
+  padding-bottom: $spacing-4;
+  border-bottom: 1px solid var(--em-divider-color);
+
+  &__eyebrow {
+    font-size: var(--em-font-size-xs);
+    font-weight: var(--em-font-weight-semibold);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--em-text-muted);
+  }
+
+  &__title {
+    font-size: var(--em-font-size-2xl);
+    font-weight: var(--em-font-weight-bold);
+    color: var(--em-text-primary);
+    overflow-wrap: break-word;
+  }
+
+  &__subtitle {
+    font-size: var(--em-font-size-sm);
+    color: var(--em-text-secondary);
+    overflow-wrap: break-word;
+  }
+}
