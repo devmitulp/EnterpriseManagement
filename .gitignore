@@ -130,3 +130,6 @@ $RECYCLE.BIN/
 !AGENTS.md
 !README.md
 
+# Phase 1.7 - Local Browser Verification Artifacts
+Frontend/.verification/
+

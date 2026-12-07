@@ -150,6 +150,7 @@ describe('PrivateHeaderComponent', () => {
     langBtn.click();
     fixture.detectChanges();
     await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     const dropdown = el.querySelector('.header__dropdown') as HTMLElement;
     const items = Array.from(
@@ -190,6 +191,7 @@ describe('PrivateHeaderComponent', () => {
     langBtn.click();
     fixture.detectChanges();
     await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     doc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     fixture.detectChanges();
     expect(el.querySelector('.header__dropdown')).toBeNull();
@@ -199,6 +201,7 @@ describe('PrivateHeaderComponent', () => {
     langBtn.click();
     fixture.detectChanges();
     await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     const reopenedDropdown = el.querySelector('.header__dropdown') as HTMLElement;
     reopenedDropdown.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     fixture.detectChanges();
@@ -215,6 +218,7 @@ describe('PrivateHeaderComponent', () => {
     profileBtn.click();
     fixture.detectChanges();
     await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     const dropdown = el.querySelector('.header__dropdown') as HTMLElement;
     const settingsItem = dropdown.querySelector('[role="menuitem"]') as HTMLAnchorElement;
@@ -235,6 +239,7 @@ describe('PrivateHeaderComponent', () => {
     profileBtn.click();
     fixture.detectChanges();
     await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     doc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     fixture.detectChanges();
     expect(el.querySelector('.header__dropdown')).toBeNull();
@@ -243,6 +248,7 @@ describe('PrivateHeaderComponent', () => {
     profileBtn.click();
     fixture.detectChanges();
     await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     const reopenedDropdown = el.querySelector('.header__dropdown') as HTMLElement;
     reopenedDropdown.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     fixture.detectChanges();

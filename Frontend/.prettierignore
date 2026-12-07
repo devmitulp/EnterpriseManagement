@@ -3,6 +3,8 @@ dist/
 out-tsc/
 .angular/
 coverage/
+test-results/.last-run.json
+.verification/
 
 # Dependency directories and lockfiles
 node_modules/

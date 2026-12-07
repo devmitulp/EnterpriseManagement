@@ -187,9 +187,9 @@ export class PrivateHeaderComponent {
     this.activeMenu.set(next);
 
     if (next === 'language' || next === 'profile') {
-      queueMicrotask(() => {
+      setTimeout(() => {
         this.focusInitialMenuItem(next);
-      });
+      }, 0);
     }
   }
 

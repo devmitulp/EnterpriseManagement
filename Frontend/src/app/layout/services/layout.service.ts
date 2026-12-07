@@ -83,7 +83,10 @@ export class LayoutService {
     this.isMobileDrawerOpen.set(false);
 
     if (restoreFocus && this.isMobileViewport()) {
-      this.mobileTriggerEl?.focus();
+      // Defer focus until after Angular removes the `inert` attribute from the workspace.
+      setTimeout(() => {
+        this.mobileTriggerEl?.focus();
+      }, 0);
     }
   }
 

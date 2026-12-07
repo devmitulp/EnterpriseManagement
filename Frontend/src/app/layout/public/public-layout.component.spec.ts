@@ -82,7 +82,7 @@ describe('PublicHeaderComponent', () => {
     trigger.focus();
     trigger.click();
     fixture.detectChanges();
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
     const menu: HTMLElement | null =

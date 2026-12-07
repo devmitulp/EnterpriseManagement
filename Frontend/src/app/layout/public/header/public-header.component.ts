@@ -78,14 +78,14 @@ export class PublicHeaderComponent {
     this.isMenuOpen.set(next);
 
     if (next) {
-      queueMicrotask(() => {
+      setTimeout(() => {
         const container = this.langMenu()?.nativeElement;
         if (!container) {
           return;
         }
         const checked = container.querySelector<HTMLElement>('[aria-checked="true"]');
         (checked ?? container.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus();
-      });
+      }, 0);
     }
   }
 
