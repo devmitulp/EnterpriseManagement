@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<texts culture="es">
+  <!-- Common Labels -->
+  <text name="Save">Guardar</text>
+  <text name="Cancel">Cancelar</text>
+  <text name="Edit">Editar</text>
+  <text name="Delete">Eliminar</text>
+  <text name="Search">Buscar</text>
+  <text name="Add">Agregar</text>
+  <text name="Update">Actualizar</text>
+  <text name="Close">Cerrar</text>
+  <text name="Yes">Sí</text>
+  <text name="No">No</text>
+  <text name="Submit">Enviar</text>
+  <text name="Reset">Restablecer</text>
+
+  <!-- Validation Messages -->
+  <text name="Required">{0} es obligatorio.</text>
+  <text name="MaxLength">{0} no puede superar los {1} caracteres.</text>
+  <text name="MinLength">{0} debe tener al menos {1} caracteres.</text>
+  <text name="Length">{0} debe tener entre {1} y {2} caracteres.</text>
+  <text name="GreaterThan">{0} debe ser mayor que {1}.</text>
+  <text name="GreaterThanOrEqual">{0} debe ser mayor o igual que {1}.</text>
+  <text name="LessThan">{0} debe ser menor que {1}.</text>
+  <text name="LessThanOrEqual">{0} debe ser menor o igual que {1}.</text>
+  <text name="Min">{0} debe ser como mínimo {1}.</text>
+  <text name="Max">{0} debe ser como máximo {1}.</text>
+  <text name="Email">{0} debe ser una dirección de correo electrónico válida.</text>
+  <text name="ValidEnum">{0} tiene un valor no válido.</text>
+  <text name="InclusiveBetween">{0} debe estar entre {1} y {2}.</text>
+  <text name="ExclusiveBetween">{0} debe estar estrictamente entre {1} y {2}.</text>
+
+  <!-- Warning Messages -->
+  <text name="DeleteConfirmation">¿Está seguro de que desea eliminar este registro?</text>
+  <text name="UnsavedChanges">Tiene cambios sin guardar. ¿Está seguro de que desea salir?</text>
+
+  <!-- Success Messages -->
+  <text name="RecordSaved">Registro guardado correctamente.</text>
+  <text name="RecordUpdated">Registro actualizado correctamente.</text>
+  <text name="RecordDeleted">Registro eliminado correctamente.</text>
+
+  <!-- Error Messages -->
+  <text name="GeneralError">Algo salió mal.</text>
+  <text name="RecordNotFound">No se encontró el registro solicitado.</text>
+  <text name="InvalidRequest">La solicitud no es válida.</text>
+</texts>
