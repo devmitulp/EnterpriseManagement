@@ -1,0 +1,170 @@
+using System.Collections.Concurrent;
+using EnterpriseManagement.Application.Common.Interfaces;
+using EnterpriseManagement.Persistence.Context;
+using EnterpriseManagement.Persistence.Repositories;
+using Microsoft.EntityFrameworkCore.Storage;
+
+namespace EnterpriseManagement.Persistence;
+
+/// <summary>
+/// Coordinates repository instances, persistence commits, and database transactions
+/// over a shared <see cref="ApplicationDbContext"/> instance.
+/// </summary>
+public sealed class UnitOfWork : IUnitOfWork
+{
+    private readonly ApplicationDbContext _dbContext;
+    private readonly ConcurrentDictionary<Type, object> _repositories = new();
+    private IDbContextTransaction? _currentTransaction;
+    private bool _disposed;
+
+    public UnitOfWork(ApplicationDbContext dbContext)
+    {
+        ArgumentNullException.ThrowIfNull(dbContext);
+        _dbContext = dbContext;
+    }
+
+    public IRepository<TEntity> Repository<TEntity>()
+        where TEntity : class
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        object repository = _repositories.GetOrAdd(
+            typeof(TEntity),
+            _ => new GenericRepository<TEntity>(_dbContext));
+
+        return (IRepository<TEntity>)repository;
+    }
+
+    public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task BeginTransactionAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_currentTransaction is not null)
+        {
+            throw new InvalidOperationException("A database transaction is already in progress.");
+        }
+
+        _currentTransaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+    }
+
+    public async Task CommitTransactionAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        IDbContextTransaction transaction = _currentTransaction
+            ?? throw new InvalidOperationException("No active database transaction to commit.");
+
+        Exception? primaryException = null;
+        try
+        {
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            primaryException = ex;
+            throw;
+        }
+        finally
+        {
+            await CleanupTransactionAsync(transaction, primaryException);
+        }
+    }
+
+    public async Task RollbackTransactionAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        IDbContextTransaction transaction = _currentTransaction
+            ?? throw new InvalidOperationException("No active database transaction to roll back.");
+
+        Exception? primaryException = null;
+        try
+        {
+            await transaction.RollbackAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            primaryException = ex;
+            throw;
+        }
+        finally
+        {
+            await CleanupTransactionAsync(transaction, primaryException);
+        }
+    }
+
+    /// <summary>
+    /// Releases any active database transaction and clears the repository cache.
+    /// <see cref="ApplicationDbContext"/> is owned and disposed by the DI container.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        IDbContextTransaction? transaction = _currentTransaction;
+        _currentTransaction = null;
+
+        try
+        {
+            transaction?.Dispose();
+        }
+        finally
+        {
+            _repositories.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Asynchronously releases any active database transaction and clears the repository cache.
+    /// <see cref="ApplicationDbContext"/> is owned and disposed by the DI container.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        IDbContextTransaction? transaction = _currentTransaction;
+        _currentTransaction = null;
+
+        try
+        {
+            if (transaction is not null)
+            {
+                await transaction.DisposeAsync();
+            }
+        }
+        finally
+        {
+            _repositories.Clear();
+        }
+    }
+
+    private async ValueTask CleanupTransactionAsync(
+        IDbContextTransaction transaction,
+        Exception? primaryException)
+    {
+        _currentTransaction = null;
+
+        try
+        {
+            await transaction.DisposeAsync();
+        }
+        catch when (primaryException is not null)
+        {
+            // Preserve the original commit/rollback exception if transaction disposal also fails.
+        }
+    }
+}
