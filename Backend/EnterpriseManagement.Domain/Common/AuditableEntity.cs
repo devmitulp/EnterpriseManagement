@@ -6,7 +6,7 @@ namespace EnterpriseManagement.Domain.Common;
 /// Persistence (Step 2.3 EF Core ChangeTracker interception), preventing arbitrary mutation
 /// by Application or API callers.
 /// </summary>
-public abstract class AuditableEntity<TId> : BaseEntity<TId>, ISoftDeletable
+public abstract class AuditableEntity<TId> : BaseEntity<TId>, IAuditableEntity, ISoftDeletable
 {
     protected AuditableEntity()
     {

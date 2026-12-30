@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using EnterpriseManagement.Application.Common.Interfaces;
 using EnterpriseManagement.Domain.Common;
+using EnterpriseManagement.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -24,6 +25,16 @@ public class ApplicationDbContext : DbContext
     {
         _currentUserService = currentUserService;
     }
+
+    public DbSet<User> Users => Set<User>();
+
+    public DbSet<Role> Roles => Set<Role>();
+
+    public DbSet<UserRole> UserRoles => Set<UserRole>();
+
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+
+    public DbSet<UserSession> UserSessions => Set<UserSession>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -68,7 +79,7 @@ public class ApplicationDbContext : DbContext
 
         foreach (EntityEntry entry in entries)
         {
-            bool isAuditable = IsAuditableEntity(entry.Entity.GetType());
+            bool isAuditable = entry.Entity is IAuditableEntity;
             bool isSoftDeletable = entry.Entity is ISoftDeletable;
 
             if (!isAuditable && !isSoftDeletable)
@@ -79,10 +90,10 @@ public class ApplicationDbContext : DbContext
             switch (entry.State)
             {
                 case EntityState.Added when isAuditable:
-                    entry.Property(nameof(AuditableEntity<Guid>.CreatedDate)).CurrentValue = utcNow;
+                    entry.Property(nameof(IAuditableEntity.CreatedDate)).CurrentValue = utcNow;
                     if (currentUserId is not null)
                     {
-                        entry.Property(nameof(AuditableEntity<Guid>.CreatedBy)).CurrentValue = currentUserId;
+                        entry.Property(nameof(IAuditableEntity.CreatedBy)).CurrentValue = currentUserId;
                     }
 
                     break;
@@ -112,12 +123,12 @@ public class ApplicationDbContext : DbContext
 
     private static void SetModificationAudit(EntityEntry entry, DateTime utcNow, string? currentUserId)
     {
-        entry.Property(nameof(AuditableEntity<Guid>.CreatedDate)).IsModified = false;
-        entry.Property(nameof(AuditableEntity<Guid>.CreatedBy)).IsModified = false;
-        entry.Property(nameof(AuditableEntity<Guid>.ModifiedDate)).CurrentValue = utcNow;
+        entry.Property(nameof(IAuditableEntity.CreatedDate)).IsModified = false;
+        entry.Property(nameof(IAuditableEntity.CreatedBy)).IsModified = false;
+        entry.Property(nameof(IAuditableEntity.ModifiedDate)).CurrentValue = utcNow;
         if (currentUserId is not null)
         {
-            entry.Property(nameof(AuditableEntity<Guid>.ModifiedBy)).CurrentValue = currentUserId;
+            entry.Property(nameof(IAuditableEntity.ModifiedBy)).CurrentValue = currentUserId;
         }
     }
 
@@ -127,22 +138,6 @@ public class ApplicationDbContext : DbContext
                !string.IsNullOrWhiteSpace(_currentUserService.UserId)
             ? _currentUserService.UserId
             : null;
-    }
-
-    private static bool IsAuditableEntity(Type entityType)
-    {
-        Type? current = entityType;
-        while (current is not null && current != typeof(object))
-        {
-            if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(AuditableEntity<>))
-            {
-                return true;
-            }
-
-            current = current.BaseType;
-        }
-
-        return false;
     }
 
     private static void ApplySoftDeleteQueryFilters(ModelBuilder modelBuilder)
