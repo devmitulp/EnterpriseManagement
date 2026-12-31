@@ -13,10 +13,12 @@ public static class AuthenticationExtensions
 {
     public static IServiceCollection AddJwtAuthentication(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IHostEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(environment);
 
         services.AddOptions<JwtSettings>()
             .Bind(configuration.GetSection(JwtSettings.SectionName))
@@ -26,16 +28,7 @@ public static class AuthenticationExtensions
             .Bind(configuration.GetSection(RefreshTokenSettings.SectionName))
             .ValidateOnStart();
 
-        IDataProtectionBuilder dataProtection = services.AddDataProtection()
-            .SetApplicationName("EnterpriseManagement")
-            .SetDefaultKeyLifetime(TimeSpan.FromDays(90));
-
-        string? keyRingPath = configuration["DataProtection:KeyRingPath"];
-        if (!string.IsNullOrWhiteSpace(keyRingPath))
-        {
-            Directory.CreateDirectory(keyRingPath);
-            dataProtection.PersistKeysToFileSystem(new DirectoryInfo(keyRingPath));
-        }
+        ConfigureDataProtection(services, configuration, environment);
 
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer();
@@ -74,5 +67,44 @@ public static class AuthenticationExtensions
             NameClaimType = "name",
             RoleClaimType = "role"
         };
+    }
+
+    private static void ConfigureDataProtection(
+        IServiceCollection services,
+        IConfiguration configuration,
+        IHostEnvironment environment)
+    {
+        IDataProtectionBuilder dataProtection = services.AddDataProtection()
+            .SetApplicationName("EnterpriseManagement")
+            .SetDefaultKeyLifetime(TimeSpan.FromDays(90));
+
+        string? configuredPath = configuration["DataProtection:KeyRingPath"];
+        string keyRingPath;
+
+        if (string.IsNullOrWhiteSpace(configuredPath))
+        {
+            if (!environment.IsDevelopment())
+            {
+                throw new InvalidOperationException(
+                    "DataProtection:KeyRingPath must be configured in non-Development environments for persistent shared key storage.");
+            }
+
+            keyRingPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "EnterpriseManagement",
+                "DataProtectionKeys");
+        }
+        else
+        {
+            keyRingPath = configuredPath.Trim();
+        }
+
+        DirectoryInfo keyRingDirectory = Directory.CreateDirectory(keyRingPath);
+        dataProtection.PersistKeysToFileSystem(keyRingDirectory);
+
+        if (OperatingSystem.IsWindows())
+        {
+            dataProtection.ProtectKeysWithDpapi(protectToLocalMachine: true);
+        }
     }
 }

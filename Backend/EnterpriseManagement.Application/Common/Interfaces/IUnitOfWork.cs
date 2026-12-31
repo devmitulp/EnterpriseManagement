@@ -1,3 +1,5 @@
+using System.Data;
+
 namespace EnterpriseManagement.Application.Common.Interfaces;
 
 /// <summary>
@@ -16,6 +18,8 @@ public interface IUnitOfWork : IDisposable, IAsyncDisposable
     /// <see cref="CommitTransactionAsync"/> or revert via <see cref="RollbackTransactionAsync"/>.
     /// </summary>
     Task BeginTransactionAsync(CancellationToken cancellationToken = default);
+
+    Task BeginTransactionAsync(IsolationLevel isolationLevel, CancellationToken cancellationToken = default);
 
     Task CommitTransactionAsync(CancellationToken cancellationToken = default);
 

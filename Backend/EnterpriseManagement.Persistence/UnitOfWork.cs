@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
+using System.Data;
 using EnterpriseManagement.Application.Common.Interfaces;
 using EnterpriseManagement.Domain.Exceptions;
 using EnterpriseManagement.Persistence.Context;
 using EnterpriseManagement.Persistence.Repositories;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -51,9 +53,35 @@ public sealed class UnitOfWork : IUnitOfWork
                 "A concurrency conflict occurred while persisting changes.",
                 ex);
         }
+        catch (Exception ex) when (IsSqlDeadlock(ex))
+        {
+            throw new ConcurrencyException(
+                "A database deadlock occurred while persisting changes.",
+                ex);
+        }
     }
 
-    public async Task BeginTransactionAsync(CancellationToken cancellationToken = default)
+    private static bool IsSqlDeadlock(Exception? exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SqlException { Number: 1205 })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public Task BeginTransactionAsync(CancellationToken cancellationToken = default)
+    {
+        return BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+    }
+
+    public async Task BeginTransactionAsync(
+        IsolationLevel isolationLevel,
+        CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -62,7 +90,7 @@ public sealed class UnitOfWork : IUnitOfWork
             throw new InvalidOperationException("A database transaction is already in progress.");
         }
 
-        _currentTransaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+        _currentTransaction = await _dbContext.Database.BeginTransactionAsync(isolationLevel, cancellationToken);
     }
 
     public async Task CommitTransactionAsync(CancellationToken cancellationToken = default)
@@ -84,6 +112,7 @@ public sealed class UnitOfWork : IUnitOfWork
         }
         finally
         {
+            _dbContext.ChangeTracker.Clear();
             await CleanupTransactionAsync(transaction, primaryException);
         }
     }
@@ -107,6 +136,7 @@ public sealed class UnitOfWork : IUnitOfWork
         }
         finally
         {
+            _dbContext.ChangeTracker.Clear();
             await CleanupTransactionAsync(transaction, primaryException);
         }
     }

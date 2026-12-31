@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using EnterpriseManagement.Application.Common.Interfaces;
@@ -140,7 +141,7 @@ public sealed class RefreshTokenService : IRefreshTokenService
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        if (string.IsNullOrWhiteSpace(request.RawRefreshToken))
+        if (!IsValidRawTokenFormat(request.RawRefreshToken))
         {
             _logger.LogWarning("RefreshTokenRotationFailed: Reason={Reason}", RefreshTokenFailureReason.InvalidToken);
             return RefreshTokenRotationResult.Failure(RefreshTokenFailureReason.InvalidToken);
@@ -367,65 +368,77 @@ public sealed class RefreshTokenService : IRefreshTokenService
         string? revokedByIp,
         CancellationToken cancellationToken)
     {
-        DateTime utcNow = DateTime.UtcNow;
+        const int maxAttempts = 3;
         IRepository<RefreshToken> refreshTokenRepo = _unitOfWork.Repository<RefreshToken>();
         IRepository<UserSession> sessionRepo = _unitOfWork.Repository<UserSession>();
 
-        IReadOnlyList<RefreshToken> familyTokens = await refreshTokenRepo.FindAsync(
-            rt => rt.FamilyId == familyId,
-            cancellationToken);
-
-        if (familyTokens.Count == 0)
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            return;
-        }
+            DateTime utcNow = DateTime.UtcNow;
 
-        List<int> familyTokenIds = familyTokens.Select(rt => rt.Id).ToList();
-        IReadOnlyList<UserSession> activeSessions = await sessionRepo.FindAsync(
-            s => familyTokenIds.Contains(s.RefreshTokenId) && s.RevokedAtUtc == null,
-            cancellationToken);
-
-        await _unitOfWork.BeginTransactionAsync(cancellationToken);
-        try
-        {
-            int revokedTokenCount = 0;
-            foreach (RefreshToken token in familyTokens)
+            await _unitOfWork.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+            try
             {
-                if (token.RevokedAtUtc is null)
+                IReadOnlyList<RefreshToken> familyTokens = await refreshTokenRepo.FindAsync(
+                    rt => rt.FamilyId == familyId,
+                    cancellationToken);
+
+                if (familyTokens.Count == 0)
                 {
-                    token.RevokedAtUtc = utcNow;
-                    token.RevokedByIp = revokedByIp;
-                    token.RevokedReason = reason;
-                    refreshTokenRepo.Update(token);
-                    revokedTokenCount++;
+                    await _unitOfWork.CommitTransactionAsync(cancellationToken);
+                    return;
                 }
-            }
 
-            foreach (UserSession activeSession in activeSessions)
+                List<int> familyTokenIds = familyTokens.Select(rt => rt.Id).ToList();
+                IReadOnlyList<UserSession> activeSessions = await sessionRepo.FindAsync(
+                    s => familyTokenIds.Contains(s.RefreshTokenId) && s.RevokedAtUtc == null,
+                    cancellationToken);
+
+                int revokedTokenCount = 0;
+                foreach (RefreshToken token in familyTokens)
+                {
+                    if (token.RevokedAtUtc is null)
+                    {
+                        token.RevokedAtUtc = utcNow;
+                        token.RevokedByIp = revokedByIp;
+                        token.RevokedReason = reason;
+                        refreshTokenRepo.Update(token);
+                        revokedTokenCount++;
+                    }
+                }
+
+                foreach (UserSession activeSession in activeSessions)
+                {
+                    activeSession.RevokedAtUtc = utcNow;
+                    activeSession.RevokedReason = reason;
+                    sessionRepo.Update(activeSession);
+                }
+
+                if (revokedTokenCount > 0 || activeSessions.Count > 0)
+                {
+                    await _unitOfWork.SaveChangesAsync(cancellationToken);
+                }
+
+                await _unitOfWork.CommitTransactionAsync(cancellationToken);
+
+                _logger.LogWarning(
+                    "RefreshTokenFamilyRevoked: FamilyId={FamilyId}, RevokedTokens={RevokedTokens}, RevokedSessions={RevokedSessions}, Reason={Reason}",
+                    familyId,
+                    revokedTokenCount,
+                    activeSessions.Count,
+                    reason);
+
+                return;
+            }
+            catch (ConcurrencyException) when (attempt < maxAttempts)
             {
-                activeSession.RevokedAtUtc = utcNow;
-                activeSession.RevokedReason = reason;
-                sessionRepo.Update(activeSession);
+                await SafeRollbackAsync(cancellationToken);
             }
-
-            if (revokedTokenCount > 0 || activeSessions.Count > 0)
+            catch
             {
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                await SafeRollbackAsync(cancellationToken);
+                throw;
             }
-
-            await _unitOfWork.CommitTransactionAsync(cancellationToken);
-
-            _logger.LogWarning(
-                "RefreshTokenFamilyRevoked: FamilyId={FamilyId}, RevokedTokens={RevokedTokens}, RevokedSessions={RevokedSessions}, Reason={Reason}",
-                familyId,
-                revokedTokenCount,
-                activeSessions.Count,
-                reason);
-        }
-        catch
-        {
-            await SafeRollbackAsync(cancellationToken);
-            throw;
         }
     }
 
@@ -448,6 +461,31 @@ public sealed class RefreshTokenService : IRefreshTokenService
         return roles.Select(r => r.Name).ToList();
     }
 
+    private bool IsValidRawTokenFormat(string? rawToken)
+    {
+        if (string.IsNullOrEmpty(rawToken))
+        {
+            return false;
+        }
+
+        int expectedEncodedLength = ((_settings.TokenByteLength * 8) + 5) / 6;
+        if (rawToken.Length != expectedEncodedLength)
+        {
+            return false;
+        }
+
+        Span<byte> decodeBuffer = stackalloc byte[_settings.TokenByteLength];
+        try
+        {
+            return Base64Url.TryDecodeFromChars(rawToken, decodeBuffer, out int bytesWritten) &&
+                   bytesWritten == _settings.TokenByteLength;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
     private string GenerateRawToken()
     {
         byte[] randomBytes = RandomNumberGenerator.GetBytes(_settings.TokenByteLength);
@@ -456,7 +494,14 @@ public sealed class RefreshTokenService : IRefreshTokenService
 
     private static string ComputeSha256Hex(string rawToken)
     {
-        byte[] hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(rawToken));
+        Span<byte> hashBytes = stackalloc byte[32];
+        int maxUtf8Bytes = Encoding.UTF8.GetMaxByteCount(rawToken.Length);
+        Span<byte> utf8Bytes = maxUtf8Bytes <= 512
+            ? stackalloc byte[maxUtf8Bytes]
+            : new byte[maxUtf8Bytes];
+
+        int written = Encoding.UTF8.GetBytes(rawToken, utf8Bytes);
+        SHA256.HashData(utf8Bytes[..written], hashBytes);
         return Convert.ToHexStringLower(hashBytes);
     }
 

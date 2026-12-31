@@ -8,6 +8,7 @@ namespace EnterpriseManagement.Infrastructure.Security;
 public sealed class RefreshTokenSettingsValidator : IValidateOptions<RefreshTokenSettings>
 {
     private const int MinimumTokenByteLength = 32;
+    private const int MaximumTokenByteLength = 128;
 
     public ValidateOptionsResult Validate(string? name, RefreshTokenSettings options)
     {
@@ -32,9 +33,10 @@ public sealed class RefreshTokenSettingsValidator : IValidateOptions<RefreshToke
             failures.Add("RefreshTokenSettings:IdleTimeoutDays cannot exceed AbsoluteLifetimeDays.");
         }
 
-        if (options.TokenByteLength < MinimumTokenByteLength)
+        if (options.TokenByteLength < MinimumTokenByteLength || options.TokenByteLength > MaximumTokenByteLength)
         {
-            failures.Add($"RefreshTokenSettings:TokenByteLength must be at least {MinimumTokenByteLength} bytes (256 bits).");
+            failures.Add(
+                $"RefreshTokenSettings:TokenByteLength must be between {MinimumTokenByteLength} and {MaximumTokenByteLength} bytes.");
         }
 
         return failures.Count > 0
