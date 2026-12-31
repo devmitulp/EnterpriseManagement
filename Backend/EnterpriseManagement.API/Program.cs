@@ -1,13 +1,20 @@
+using EnterpriseManagement.API.Extensions;
+using EnterpriseManagement.Infrastructure;
 using EnterpriseManagement.Persistence;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddPersistenceServices(builder.Configuration);
+builder.Services.AddInfrastructureServices();
+builder.Services.AddJwtAuthentication(builder.Configuration);
 
 var app = builder.Build();
 
 app.UseHttpsRedirection();
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapGet("/", () => "EnterpriseManagement API — Step 1 Scaffolding Initialized");
 
