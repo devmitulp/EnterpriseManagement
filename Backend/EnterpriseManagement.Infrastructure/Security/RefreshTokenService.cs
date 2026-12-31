@@ -354,30 +354,42 @@ public sealed class RefreshTokenService : IRefreshTokenService
 
             if (commitAttempted && replacementToken.Id > 0)
             {
-                RefreshToken? latest = await refreshTokenRepo.FirstOrDefaultAsync(
-                    rt => rt.Id == existingToken.Id,
-                    cancellationToken);
-
-                if (latest is not null && latest.ReplacedByTokenId == replacementToken.Id)
+                try
                 {
-                    _logger.LogInformation(
-                        "RefreshTokenRotationSucceeded (recovered after ambiguous commit): UserId={UserId}, OldTokenId={OldTokenId}, NewTokenId={NewTokenId}, FamilyId={FamilyId}, UserSessionId={UserSessionId}",
-                        user.Id,
-                        existingToken.Id,
-                        replacementToken.Id,
-                        existingToken.FamilyId,
-                        session.Id);
+                    RefreshToken? latest = await refreshTokenRepo.FirstOrDefaultAsync(
+                        rt => rt.Id == existingToken.Id,
+                        cancellationToken);
 
-                    return RefreshTokenRotationResult.Success(
-                        session.Id,
-                        replacementToken.Id,
-                        existingToken.FamilyId,
-                        newAccessToken.ExpiresAtUtc);
+                    if (latest is not null && latest.ReplacedByTokenId == replacementToken.Id)
+                    {
+                        _logger.LogInformation(
+                            "RefreshTokenRotationSucceeded (recovered after ambiguous commit): UserId={UserId}, OldTokenId={OldTokenId}, NewTokenId={NewTokenId}, FamilyId={FamilyId}, UserSessionId={UserSessionId}",
+                            user.Id,
+                            existingToken.Id,
+                            replacementToken.Id,
+                            existingToken.FamilyId,
+                            session.Id);
+
+                        return RefreshTokenRotationResult.Success(
+                            session.Id,
+                            replacementToken.Id,
+                            existingToken.FamilyId,
+                            newAccessToken.ExpiresAtUtc);
+                    }
+
+                    if (latest is not null && (latest.ReplacedByTokenId is not null || latest.RevokedAtUtc is not null))
+                    {
+                        return RefreshTokenRotationResult.Failure(RefreshTokenFailureReason.TokenReused);
+                    }
                 }
-
-                if (latest is not null && (latest.ReplacedByTokenId is not null || latest.RevokedAtUtc is not null))
+                catch (Exception requeryEx)
                 {
-                    return RefreshTokenRotationResult.Failure(RefreshTokenFailureReason.TokenReused);
+                    _logger.LogWarning(
+                        requeryEx,
+                        "RefreshTokenAmbiguousCommitRequeryFailed: UserId={UserId}, RefreshTokenId={RefreshTokenId}, FamilyId={FamilyId}",
+                        existingToken.UserId,
+                        existingToken.Id,
+                        existingToken.FamilyId);
                 }
             }
 

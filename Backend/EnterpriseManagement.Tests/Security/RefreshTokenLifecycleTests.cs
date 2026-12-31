@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using EnterpriseManagement.API.Extensions;
 using EnterpriseManagement.Application.Common.Interfaces;
 using EnterpriseManagement.Application.Common.Interfaces.Auth;
@@ -291,6 +292,180 @@ public sealed class RefreshTokenLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ConcurrentTouchSessionActivity_NeverMovesBackwards_AndPreservesTokensAndRevocation()
+    {
+        (SessionTokenResult sessionInfo, string rawToken) = await CreateSessionAsync("conc-activity");
+
+        DateTime baseTime;
+        string originalAccessToken;
+        string originalRefreshToken;
+        using (IServiceScope readScope = _provider.CreateScope())
+        {
+            ApplicationDbContext db = readScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            UserSession s = await db.UserSessions.FirstAsync(x => x.Id == sessionInfo.UserSessionId);
+            baseTime = s.LastAccessedAtUtc;
+            originalAccessToken = s.AccessToken;
+            originalRefreshToken = s.RefreshToken;
+        }
+
+        DateTime older = baseTime.AddMinutes(1);
+        DateTime newer = baseTime.AddMinutes(10);
+
+        using Barrier barrier = new(2);
+        Task tOlder = Task.Run(async () =>
+        {
+            barrier.SignalAndWait();
+            using IServiceScope scope = _provider.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<IRefreshTokenService>()
+                .TouchSessionActivityAsync(sessionInfo.UserSessionId, older);
+        });
+        Task tNewer = Task.Run(async () =>
+        {
+            barrier.SignalAndWait();
+            using IServiceScope scope = _provider.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<IRefreshTokenService>()
+                .TouchSessionActivityAsync(sessionInfo.UserSessionId, newer);
+        });
+        await Task.WhenAll(tOlder, tNewer);
+
+        using (IServiceScope verifyScope = _provider.CreateScope())
+        {
+            ApplicationDbContext db = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            UserSession updated = await db.UserSessions.FirstAsync(x => x.Id == sessionInfo.UserSessionId);
+            Assert.Equal(newer, updated.LastAccessedAtUtc);
+            Assert.Equal(originalAccessToken, updated.AccessToken);
+            Assert.Equal(originalRefreshToken, updated.RefreshToken);
+        }
+
+        // Concurrent TouchSessionActivity vs RotateAsync
+        using Barrier rotateBarrier = new(2);
+        Task<RefreshTokenRotationResult> tRotate = Task.Run(async () =>
+        {
+            rotateBarrier.SignalAndWait();
+            using IServiceScope scope = _provider.CreateScope();
+            return await scope.ServiceProvider.GetRequiredService<IRefreshTokenService>()
+                .RotateAsync(new RefreshTokenRotationRequest(rawToken, "127.0.0.1", "ConcActivity"));
+        });
+        Task tTouch = Task.Run(async () =>
+        {
+            rotateBarrier.SignalAndWait();
+            using IServiceScope scope = _provider.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<IRefreshTokenService>()
+                .TouchSessionActivityAsync(sessionInfo.UserSessionId, newer.AddMinutes(5));
+        });
+        await Task.WhenAll(tRotate, tTouch);
+        RefreshTokenRotationResult rotResult = await tRotate;
+        Assert.True(rotResult.Succeeded);
+
+        using (IServiceScope verifyRotScope = _provider.CreateScope())
+        {
+            ApplicationDbContext db = verifyRotScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            UserSession afterRot = await db.UserSessions.FirstAsync(x => x.Id == sessionInfo.UserSessionId);
+            Assert.Equal(rotResult.RefreshTokenId, afterRot.RefreshTokenId);
+            Assert.Null(afterRot.RevokedAtUtc);
+        }
+    }
+
+    [Fact]
+    public async Task CertificateDataProtection_ValidatesLifecycle_AndSharesAcrossInstances()
+    {
+        string validPfxPath = Path.Combine(Path.GetTempPath(), $"em-valid-{RandomNumberGenerator.GetInt32(1000, 9999)}.pfx");
+        string expiredPfxPath = Path.Combine(Path.GetTempPath(), $"em-expired-{RandomNumberGenerator.GetInt32(1000, 9999)}.pfx");
+        string publicOnlyCerPath = Path.Combine(Path.GetTempPath(), $"em-pub-{RandomNumberGenerator.GetInt32(1000, 9999)}.cer");
+        string certPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+
+        try
+        {
+            using (RSA rsa = RSA.Create(2048))
+            {
+                CertificateRequest req = new("CN=EnterpriseManagement-Test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                using X509Certificate2 validCert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(30));
+                File.WriteAllBytes(validPfxPath, validCert.Export(X509ContentType.Pfx, certPassword));
+                File.WriteAllBytes(publicOnlyCerPath, validCert.Export(X509ContentType.Cert));
+
+                using X509Certificate2 expiredCert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-10), DateTimeOffset.UtcNow.AddDays(-1));
+                File.WriteAllBytes(expiredPfxPath, expiredCert.Export(X509ContentType.Pfx, certPassword));
+            }
+
+            // Valid certificate shares across independent ServiceProviders
+            await using ServiceProvider certProvider1 = BuildCertificateServiceProvider(_keyRingPath, validPfxPath, certPassword);
+            await using ServiceProvider certProvider2 = BuildCertificateServiceProvider(_keyRingPath, validPfxPath, certPassword);
+            string protectedPayload = certProvider1.GetRequiredService<IDataProtectionProvider>()
+                .CreateProtector("EnterpriseManagement.Auth.SessionTokens.v1")
+                .Protect("cross-instance-secret");
+            string unprotected = certProvider2.GetRequiredService<IDataProtectionProvider>()
+                .CreateProtector("EnterpriseManagement.Auth.SessionTokens.v1")
+                .Unprotect(protectedPayload);
+            Assert.Equal("cross-instance-secret", unprotected);
+
+            // Expired certificate rejected
+            Assert.Throws<InvalidOperationException>(() =>
+                BuildCertificateServiceProvider(_keyRingPath, expiredPfxPath, certPassword));
+
+            // Public-only certificate (no private key) rejected
+            Assert.Throws<InvalidOperationException>(() =>
+                BuildCertificateServiceProvider(_keyRingPath, publicOnlyCerPath, null));
+
+            // External mode without explicit confirmation rejected
+            IConfiguration unconfirmedExternal = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["DataProtection:KeyRingPath"] = _keyRingPath,
+                    ["DataProtection:KeyProtectionMode"] = "External"
+                })
+                .Build();
+            Assert.Throws<InvalidOperationException>(() =>
+                new ServiceCollection().AddJwtAuthentication(unconfirmedExternal, new TestHostEnvironment(Environments.Production)));
+        }
+        finally
+        {
+            if (File.Exists(validPfxPath)) File.Delete(validPfxPath);
+            if (File.Exists(expiredPfxPath)) File.Delete(expiredPfxPath);
+            if (File.Exists(publicOnlyCerPath)) File.Delete(publicOnlyCerPath);
+        }
+    }
+
+    [Fact]
+    public async Task AmbiguousCommitRequeryFailure_ReturnsTransientFailure_WithoutSuccessOrFamilyRevocation()
+    {
+        (SessionTokenResult s1, string raw1) = await CreateSessionAsync("ambig-requery-fail");
+
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            IUnitOfWork realUow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            IAuthSessionStore store = scope.ServiceProvider.GetRequiredService<IAuthSessionStore>();
+            ITokenService tokenSvc = scope.ServiceProvider.GetRequiredService<ITokenService>();
+            IDataProtectionProvider dp = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
+            IOptions<RefreshTokenSettings> opts = scope.ServiceProvider.GetRequiredService<IOptions<RefreshTokenSettings>>();
+
+            AmbiguousCommitUnitOfWork wrapperUow = new(realUow, commitSucceedsBeforeThrowing: false, failRequery: true);
+            RefreshTokenService sut = new(wrapperUow, store, tokenSvc, dp, opts, NullLogger<RefreshTokenService>.Instance);
+
+            RefreshTokenRotationResult res = await sut.RotateAsync(new RefreshTokenRotationRequest(raw1, "127.0.0.1", "AmbigRequery"));
+            Assert.False(res.Succeeded);
+            Assert.Equal(RefreshTokenFailureReason.TransientFailure, res.FailureReason);
+        }
+
+        using IServiceScope verifyScope = _provider.CreateScope();
+        ApplicationDbContext db = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        Assert.Equal(1, await db.RefreshTokens.CountAsync(t => t.FamilyId == s1.FamilyId && t.RevokedAtUtc == null));
+    }
+
+    [Fact]
+    public async Task RevokeFamily_RespectsCancellationToken()
+    {
+        (SessionTokenResult s1, _) = await CreateSessionAsync("cancel-revoke");
+
+        using CancellationTokenSource cts = new();
+        cts.Cancel();
+
+        using IServiceScope scope = _provider.CreateScope();
+        IRefreshTokenService svc = scope.ServiceProvider.GetRequiredService<IRefreshTokenService>();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            svc.RevokeFamilyAsync(s1.FamilyId, "Cancelled", "127.0.0.1", cts.Token));
+    }
+
+    [Fact]
     public async Task AmbiguousCommitRecovery_RecoversCommittedRotation_AndHandlesUncommittedTransientFailure()
     {
         (SessionTokenResult s1, string raw1) = await CreateSessionAsync("ambig-1");
@@ -379,6 +554,32 @@ public sealed class RefreshTokenLifecycleTests : IAsyncLifetime
         return services.BuildServiceProvider();
     }
 
+    private ServiceProvider BuildCertificateServiceProvider(string keyRingPath, string certPath, string? certPassword)
+    {
+        IConfiguration config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["JwtSettings:Issuer"] = "EnterpriseManagement.API",
+                ["JwtSettings:Audience"] = "EnterpriseManagement.Client",
+                ["JwtSettings:AccessTokenExpirationMinutes"] = "15",
+                ["JwtSettings:SigningKey"] = _signingKey,
+                ["RefreshTokenSettings:AbsoluteLifetimeDays"] = "30",
+                ["RefreshTokenSettings:IdleTimeoutDays"] = "7",
+                ["RefreshTokenSettings:TokenByteLength"] = "32",
+                ["DataProtection:KeyRingPath"] = keyRingPath,
+                ["DataProtection:KeyProtectionMode"] = "Certificate",
+                ["DataProtection:CertificatePath"] = certPath,
+                ["DataProtection:CertificatePassword"] = certPassword
+            })
+            .Build();
+
+        ServiceCollection services = new();
+        services.AddLogging();
+        services.AddInfrastructureServices();
+        services.AddJwtAuthentication(config, new TestHostEnvironment(Environments.Production));
+        return services.BuildServiceProvider();
+    }
+
     private sealed class TestHostEnvironment(string environmentName) : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = environmentName;
@@ -387,9 +588,18 @@ public sealed class RefreshTokenLifecycleTests : IAsyncLifetime
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
-    private sealed class AmbiguousCommitUnitOfWork(IUnitOfWork inner, bool commitSucceedsBeforeThrowing) : IUnitOfWork
+    private sealed class AmbiguousCommitUnitOfWork(
+        IUnitOfWork inner,
+        bool commitSucceedsBeforeThrowing,
+        bool failRequery = false) : IUnitOfWork
     {
-        public IRepository<TEntity> Repository<TEntity>() where TEntity : class => inner.Repository<TEntity>();
+        private bool _commitThrown;
+
+        public IRepository<TEntity> Repository<TEntity>() where TEntity : class =>
+            failRequery && _commitThrown && typeof(TEntity) == typeof(RefreshToken)
+                ? (IRepository<TEntity>)(object)new FailingRequeryRefreshTokenRepo(inner.Repository<RefreshToken>())
+                : inner.Repository<TEntity>();
+
         public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => inner.SaveChangesAsync(cancellationToken);
         public Task BeginTransactionAsync(CancellationToken cancellationToken = default) => inner.BeginTransactionAsync(cancellationToken);
         public Task BeginTransactionAsync(System.Data.IsolationLevel isolationLevel, CancellationToken cancellationToken = default) => inner.BeginTransactionAsync(isolationLevel, cancellationToken);
@@ -408,7 +618,25 @@ public sealed class RefreshTokenLifecycleTests : IAsyncLifetime
                 await inner.RollbackTransactionAsync(cancellationToken);
             }
 
+            _commitThrown = true;
             throw new TransientDatabaseException("Simulated connection drop during commit ACK.", new IOException("Connection reset"));
         }
+    }
+
+    private sealed class FailingRequeryRefreshTokenRepo(IRepository<RefreshToken> inner) : IRepository<RefreshToken>
+    {
+        public Task<RefreshToken?> GetByIdAsync(object id, CancellationToken cancellationToken = default) => inner.GetByIdAsync(id, cancellationToken);
+        public Task<IReadOnlyList<RefreshToken>> GetAllAsync(CancellationToken cancellationToken = default) => inner.GetAllAsync(cancellationToken);
+        public Task<IReadOnlyList<RefreshToken>> FindAsync(System.Linq.Expressions.Expression<Func<RefreshToken, bool>> predicate, CancellationToken cancellationToken = default) => inner.FindAsync(predicate, cancellationToken);
+        public Task<RefreshToken?> FirstOrDefaultAsync(System.Linq.Expressions.Expression<Func<RefreshToken, bool>> predicate, CancellationToken cancellationToken = default) =>
+            throw new TransientDatabaseException("Simulated connection failure during re-query.", new IOException("Network unreachable"));
+        public Task<bool> AnyAsync(System.Linq.Expressions.Expression<Func<RefreshToken, bool>> predicate, CancellationToken cancellationToken = default) => inner.AnyAsync(predicate, cancellationToken);
+        public Task<int> CountAsync(System.Linq.Expressions.Expression<Func<RefreshToken, bool>>? predicate = null, CancellationToken cancellationToken = default) => inner.CountAsync(predicate, cancellationToken);
+        public IQueryable<RefreshToken> Query() => inner.Query();
+        public Task AddAsync(RefreshToken entity, CancellationToken cancellationToken = default) => inner.AddAsync(entity, cancellationToken);
+        public Task AddRangeAsync(IEnumerable<RefreshToken> entities, CancellationToken cancellationToken = default) => inner.AddRangeAsync(entities, cancellationToken);
+        public void Update(RefreshToken entity) => inner.Update(entity);
+        public void Remove(RefreshToken entity) => inner.Remove(entity);
+        public void RemoveRange(IEnumerable<RefreshToken> entities) => inner.RemoveRange(entities);
     }
 }

@@ -61,6 +61,27 @@ public sealed class UnitOfWork : IUnitOfWork
         }
     }
 
+    private static readonly HashSet<int> TransientSqlErrorNumbers =
+    [
+        -2,     // Timeout expired
+        -1,     // Connection broken / transport error
+        20,     // SQL Server instance does not support encryption
+        64,     // Error occurred on login
+        233,    // Connection initialization error
+        10053,  // Transport-level error (software caused connection abort)
+        10054,  // Transport-level error (connection forcibly closed by remote host)
+        10060,  // Network or instance-specific error
+        10928,  // Azure SQL resource limit
+        10929,  // Azure SQL resource limit
+        40143,  // Connection could not be initialized
+        40197,  // Service encountered an error processing request
+        40501,  // Service is currently busy
+        40613,  // Database unavailable
+        49918,  // Cannot process request (insufficient resources)
+        49919,  // Cannot process create/update request
+        49920   // Cannot process request (too many operations)
+    ];
+
     private static bool IsSqlDeadlock(Exception? exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
@@ -78,7 +99,12 @@ public sealed class UnitOfWork : IUnitOfWork
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
-            if (current is SqlException)
+            if (current is SqlException sqlEx && TransientSqlErrorNumbers.Contains(sqlEx.Number))
+            {
+                return true;
+            }
+
+            if (current is IOException or TimeoutException)
             {
                 return true;
             }

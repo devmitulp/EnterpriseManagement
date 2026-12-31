@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using EnterpriseManagement.Infrastructure.Security;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -101,6 +102,7 @@ public static class AuthenticationExtensions
         }
 
         DirectoryInfo keyRingDirectory = Directory.CreateDirectory(keyRingPath);
+        ValidateKeyRingDirectoryWritable(keyRingDirectory);
         dataProtection.PersistKeysToFileSystem(keyRingDirectory);
 
         string protectionMode = configuration["DataProtection:KeyProtectionMode"]?.Trim()
@@ -118,7 +120,7 @@ public static class AuthenticationExtensions
                 {
                     throw new InvalidOperationException(
                         "DataProtection:KeyProtectionMode 'Dpapi' is supported only on single-machine Windows hosts. " +
-                        "Configure 'Certificate' (cross-instance/Linux) or 'External' (KMS/encrypted volume).");
+                        "Configure 'Certificate' (cross-instance/Linux) or 'External' with host/KMS encryption.");
                 }
 
                 dataProtection.ProtectKeysWithDpapi(protectToLocalMachine: true);
@@ -133,16 +135,79 @@ public static class AuthenticationExtensions
                 }
 
                 string? certPassword = configuration["DataProtection:CertificatePassword"];
-                X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12FromFile(certPath, certPassword);
+                X509Certificate2 certificate;
+                try
+                {
+                    certificate = X509CertificateLoader.LoadPkcs12FromFile(certPath, certPassword);
+                }
+                catch (CryptographicException ex)
+                {
+                    throw new InvalidOperationException(
+                        "Failed to load the Data Protection certificate from DataProtection:CertificatePath.",
+                        ex);
+                }
+
+                if (!certificate.HasPrivateKey)
+                {
+                    certificate.Dispose();
+                    throw new InvalidOperationException(
+                        "The configured Data Protection certificate does not contain a private key.");
+                }
+
+                DateTime utcNow = DateTime.UtcNow;
+                if (utcNow < certificate.NotBefore.ToUniversalTime() || utcNow > certificate.NotAfter.ToUniversalTime())
+                {
+                    certificate.Dispose();
+                    throw new InvalidOperationException(
+                        "The configured Data Protection certificate is expired or not yet valid.");
+                }
+
                 dataProtection.ProtectKeysWithCertificate(certificate);
                 break;
 
             case "EXTERNAL":
+                bool externalConfirmed = bool.TryParse(
+                    configuration["DataProtection:ExternalKeyEncryptionConfirmed"],
+                    out bool parsed) && parsed;
+
+                if (!externalConfirmed)
+                {
+                    throw new InvalidOperationException(
+                        "DataProtection:KeyProtectionMode 'External' does not encrypt keys in-process; " +
+                        "set DataProtection:ExternalKeyEncryptionConfirmed=true only when KMS/volume-level encryption is enforced.");
+                }
+
                 break;
 
             default:
                 throw new InvalidOperationException(
                     "DataProtection:KeyProtectionMode must be 'Dpapi', 'Certificate', or 'External' in non-Development environments.");
+        }
+    }
+
+    private static void ValidateKeyRingDirectoryWritable(DirectoryInfo directory)
+    {
+        string probeFile = Path.Combine(
+            directory.FullName,
+            $".dp-write-probe-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8))}");
+
+        try
+        {
+            using FileStream stream = new(probeFile, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            stream.WriteByte(0);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException(
+                $"DataProtection:KeyRingPath '{directory.FullName}' is not writable by the application process.",
+                ex);
+        }
+        finally
+        {
+            if (File.Exists(probeFile))
+            {
+                File.Delete(probeFile);
+            }
         }
     }
 }
