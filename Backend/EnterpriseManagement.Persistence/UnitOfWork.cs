@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using EnterpriseManagement.Application.Common.Interfaces;
+using EnterpriseManagement.Domain.Exceptions;
 using EnterpriseManagement.Persistence.Context;
 using EnterpriseManagement.Persistence.Repositories;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
 namespace EnterpriseManagement.Persistence;
@@ -35,10 +37,20 @@ public sealed class UnitOfWork : IUnitOfWork
         return (IRepository<TEntity>)repository;
     }
 
-    public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return _dbContext.SaveChangesAsync(cancellationToken);
+
+        try
+        {
+            return await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            throw new ConcurrencyException(
+                "A concurrency conflict occurred while persisting changes.",
+                ex);
+        }
     }
 
     public async Task BeginTransactionAsync(CancellationToken cancellationToken = default)

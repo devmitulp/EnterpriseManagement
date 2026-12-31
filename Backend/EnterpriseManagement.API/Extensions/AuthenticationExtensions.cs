@@ -1,5 +1,6 @@
 using EnterpriseManagement.Infrastructure.Security;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
@@ -20,6 +21,21 @@ public static class AuthenticationExtensions
         services.AddOptions<JwtSettings>()
             .Bind(configuration.GetSection(JwtSettings.SectionName))
             .ValidateOnStart();
+
+        services.AddOptions<RefreshTokenSettings>()
+            .Bind(configuration.GetSection(RefreshTokenSettings.SectionName))
+            .ValidateOnStart();
+
+        IDataProtectionBuilder dataProtection = services.AddDataProtection()
+            .SetApplicationName("EnterpriseManagement")
+            .SetDefaultKeyLifetime(TimeSpan.FromDays(90));
+
+        string? keyRingPath = configuration["DataProtection:KeyRingPath"];
+        if (!string.IsNullOrWhiteSpace(keyRingPath))
+        {
+            Directory.CreateDirectory(keyRingPath);
+            dataProtection.PersistKeysToFileSystem(new DirectoryInfo(keyRingPath));
+        }
 
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer();
