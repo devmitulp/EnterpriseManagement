@@ -1,3 +1,4 @@
+using EnterpriseManagement.Application.Common.Interfaces.Auth;
 using EnterpriseManagement.Infrastructure.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -14,6 +15,7 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddSingleton<IValidateOptions<JwtSettings>, JwtSettingsValidator>();
+        services.AddSingleton<ITokenService, JwtTokenService>();
 
         return services;
     }
