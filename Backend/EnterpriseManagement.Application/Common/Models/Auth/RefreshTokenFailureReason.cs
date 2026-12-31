@@ -15,5 +15,6 @@ public enum RefreshTokenFailureReason
     SessionRevoked = 7,
     UserInactive = 8,
     ConcurrencyConflict = 9,
-    DataProtectionFailure = 10
+    DataProtectionFailure = 10,
+    TransientFailure = 11
 }

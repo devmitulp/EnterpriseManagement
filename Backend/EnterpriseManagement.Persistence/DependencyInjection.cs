@@ -1,4 +1,5 @@
 using EnterpriseManagement.Application.Common.Interfaces;
+using EnterpriseManagement.Application.Common.Interfaces.Auth;
 using EnterpriseManagement.Persistence.Context;
 using EnterpriseManagement.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -38,6 +39,7 @@ public static class DependencyInjection
 
         services.AddScoped(typeof(IRepository<>), typeof(GenericRepository<>));
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<IAuthSessionStore, AuthSessionStore>();
 
         services.AddHealthChecks()
             .AddDbContextCheck<ApplicationDbContext>(

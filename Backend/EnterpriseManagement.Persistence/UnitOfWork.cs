@@ -55,7 +55,7 @@ public sealed class UnitOfWork : IUnitOfWork
         }
         catch (Exception ex) when (IsSqlDeadlock(ex))
         {
-            throw new ConcurrencyException(
+            throw new TransientDatabaseException(
                 "A database deadlock occurred while persisting changes.",
                 ex);
         }
@@ -66,6 +66,19 @@ public sealed class UnitOfWork : IUnitOfWork
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
             if (current is SqlException { Number: 1205 })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsTransientSqlFailure(Exception? exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SqlException)
             {
                 return true;
             }
@@ -105,6 +118,14 @@ public sealed class UnitOfWork : IUnitOfWork
         {
             await transaction.CommitAsync(cancellationToken);
         }
+        catch (Exception ex) when (IsTransientSqlFailure(ex))
+        {
+            TransientDatabaseException transientException = new(
+                "A transient database error occurred while committing the transaction.",
+                ex);
+            primaryException = transientException;
+            throw transientException;
+        }
         catch (Exception ex)
         {
             primaryException = ex;
@@ -112,7 +133,6 @@ public sealed class UnitOfWork : IUnitOfWork
         }
         finally
         {
-            _dbContext.ChangeTracker.Clear();
             await CleanupTransactionAsync(transaction, primaryException);
         }
     }

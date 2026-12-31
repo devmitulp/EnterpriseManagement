@@ -21,4 +21,9 @@ public interface IRefreshTokenService
         string reason,
         string? revokedByIp,
         CancellationToken cancellationToken = default);
+
+    Task<bool> TouchSessionActivityAsync(
+        int userSessionId,
+        DateTime accessedAtUtc,
+        CancellationToken cancellationToken = default);
 }

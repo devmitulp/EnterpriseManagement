@@ -1,3 +1,4 @@
+using System.Security.Cryptography.X509Certificates;
 using EnterpriseManagement.Infrastructure.Security;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
@@ -102,9 +103,46 @@ public static class AuthenticationExtensions
         DirectoryInfo keyRingDirectory = Directory.CreateDirectory(keyRingPath);
         dataProtection.PersistKeysToFileSystem(keyRingDirectory);
 
-        if (OperatingSystem.IsWindows())
+        string protectionMode = configuration["DataProtection:KeyProtectionMode"]?.Trim()
+            ?? (OperatingSystem.IsWindows() ? "Dpapi" : string.Empty);
+
+        if (environment.IsDevelopment() && string.IsNullOrWhiteSpace(protectionMode))
         {
-            dataProtection.ProtectKeysWithDpapi(protectToLocalMachine: true);
+            return;
+        }
+
+        switch (protectionMode.ToUpperInvariant())
+        {
+            case "DPAPI":
+                if (!OperatingSystem.IsWindows())
+                {
+                    throw new InvalidOperationException(
+                        "DataProtection:KeyProtectionMode 'Dpapi' is supported only on single-machine Windows hosts. " +
+                        "Configure 'Certificate' (cross-instance/Linux) or 'External' (KMS/encrypted volume).");
+                }
+
+                dataProtection.ProtectKeysWithDpapi(protectToLocalMachine: true);
+                break;
+
+            case "CERTIFICATE":
+                string? certPath = configuration["DataProtection:CertificatePath"];
+                if (string.IsNullOrWhiteSpace(certPath) || !File.Exists(certPath))
+                {
+                    throw new InvalidOperationException(
+                        "DataProtection:CertificatePath must point to a valid PKCS#12 certificate file when KeyProtectionMode is 'Certificate'.");
+                }
+
+                string? certPassword = configuration["DataProtection:CertificatePassword"];
+                X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12FromFile(certPath, certPassword);
+                dataProtection.ProtectKeysWithCertificate(certificate);
+                break;
+
+            case "EXTERNAL":
+                break;
+
+            default:
+                throw new InvalidOperationException(
+                    "DataProtection:KeyProtectionMode must be 'Dpapi', 'Certificate', or 'External' in non-Development environments.");
         }
     }
 }

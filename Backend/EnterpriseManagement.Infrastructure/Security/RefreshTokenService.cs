@@ -22,6 +22,7 @@ public sealed class RefreshTokenService : IRefreshTokenService
     private const string ProtectorPurpose = "EnterpriseManagement.Auth.SessionTokens.v1";
 
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IAuthSessionStore _authSessionStore;
     private readonly ITokenService _tokenService;
     private readonly IDataProtector _dataProtector;
     private readonly RefreshTokenSettings _settings;
@@ -29,12 +30,14 @@ public sealed class RefreshTokenService : IRefreshTokenService
 
     public RefreshTokenService(
         IUnitOfWork unitOfWork,
+        IAuthSessionStore authSessionStore,
         ITokenService tokenService,
         IDataProtectionProvider dataProtectionProvider,
         IOptions<RefreshTokenSettings> refreshTokenOptions,
         ILogger<RefreshTokenService> logger)
     {
         ArgumentNullException.ThrowIfNull(unitOfWork);
+        ArgumentNullException.ThrowIfNull(authSessionStore);
         ArgumentNullException.ThrowIfNull(tokenService);
         ArgumentNullException.ThrowIfNull(dataProtectionProvider);
         ArgumentNullException.ThrowIfNull(refreshTokenOptions);
@@ -42,6 +45,7 @@ public sealed class RefreshTokenService : IRefreshTokenService
         ArgumentNullException.ThrowIfNull(logger);
 
         _unitOfWork = unitOfWork;
+        _authSessionStore = authSessionStore;
         _tokenService = tokenService;
         _dataProtector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
         _settings = refreshTokenOptions.Value;
@@ -267,21 +271,21 @@ public sealed class RefreshTokenService : IRefreshTokenService
         }
 
         DateTime newTokenExpiresAtUtc = CapToAbsoluteExpiry(utcNow.AddDays(_settings.IdleTimeoutDays), session.ExpiresAtUtc);
+        RefreshToken replacementToken = new()
+        {
+            UserId = user.Id,
+            FamilyId = existingToken.FamilyId,
+            TokenHash = newTokenHash,
+            CreatedAtUtc = utcNow,
+            ExpiresAtUtc = newTokenExpiresAtUtc,
+            CreatedByIp = request.IpAddress,
+            UserAgent = request.UserAgent
+        };
 
+        bool commitAttempted = false;
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
-            RefreshToken replacementToken = new()
-            {
-                UserId = user.Id,
-                FamilyId = existingToken.FamilyId,
-                TokenHash = newTokenHash,
-                CreatedAtUtc = utcNow,
-                ExpiresAtUtc = newTokenExpiresAtUtc,
-                CreatedByIp = request.IpAddress,
-                UserAgent = request.UserAgent
-            };
-
             await refreshTokenRepo.AddAsync(replacementToken, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -299,6 +303,7 @@ public sealed class RefreshTokenService : IRefreshTokenService
             sessionRepo.Update(session);
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+            commitAttempted = true;
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
 
             _logger.LogInformation(
@@ -343,6 +348,49 @@ public sealed class RefreshTokenService : IRefreshTokenService
 
             return RefreshTokenRotationResult.Failure(RefreshTokenFailureReason.ConcurrencyConflict);
         }
+        catch (TransientDatabaseException ex)
+        {
+            await SafeRollbackAsync(cancellationToken);
+
+            if (commitAttempted && replacementToken.Id > 0)
+            {
+                RefreshToken? latest = await refreshTokenRepo.FirstOrDefaultAsync(
+                    rt => rt.Id == existingToken.Id,
+                    cancellationToken);
+
+                if (latest is not null && latest.ReplacedByTokenId == replacementToken.Id)
+                {
+                    _logger.LogInformation(
+                        "RefreshTokenRotationSucceeded (recovered after ambiguous commit): UserId={UserId}, OldTokenId={OldTokenId}, NewTokenId={NewTokenId}, FamilyId={FamilyId}, UserSessionId={UserSessionId}",
+                        user.Id,
+                        existingToken.Id,
+                        replacementToken.Id,
+                        existingToken.FamilyId,
+                        session.Id);
+
+                    return RefreshTokenRotationResult.Success(
+                        session.Id,
+                        replacementToken.Id,
+                        existingToken.FamilyId,
+                        newAccessToken.ExpiresAtUtc);
+                }
+
+                if (latest is not null && (latest.ReplacedByTokenId is not null || latest.RevokedAtUtc is not null))
+                {
+                    return RefreshTokenRotationResult.Failure(RefreshTokenFailureReason.TokenReused);
+                }
+            }
+
+            _logger.LogWarning(
+                ex,
+                "RefreshTokenRotationFailed: Reason={Reason}, UserId={UserId}, RefreshTokenId={RefreshTokenId}, FamilyId={FamilyId}",
+                RefreshTokenFailureReason.TransientFailure,
+                existingToken.UserId,
+                existingToken.Id,
+                existingToken.FamilyId);
+
+            return RefreshTokenRotationResult.Failure(RefreshTokenFailureReason.TransientFailure);
+        }
         catch
         {
             await SafeRollbackAsync(cancellationToken);
@@ -362,83 +410,36 @@ public sealed class RefreshTokenService : IRefreshTokenService
         return RevokeFamilyInternalAsync(familyId, reason, revokedByIp, cancellationToken);
     }
 
+    public Task<bool> TouchSessionActivityAsync(
+        int userSessionId,
+        DateTime accessedAtUtc,
+        CancellationToken cancellationToken = default)
+    {
+        return _authSessionStore.TouchSessionActivityAsync(userSessionId, accessedAtUtc, cancellationToken);
+    }
+
     private async Task RevokeFamilyInternalAsync(
         int familyId,
         string reason,
         string? revokedByIp,
         CancellationToken cancellationToken)
     {
-        const int maxAttempts = 3;
-        IRepository<RefreshToken> refreshTokenRepo = _unitOfWork.Repository<RefreshToken>();
-        IRepository<UserSession> sessionRepo = _unitOfWork.Repository<UserSession>();
+        DateTime utcNow = DateTime.UtcNow;
+        (int revokedTokens, int revokedSessions) = await _authSessionStore.RevokeFamilyAsync(
+            familyId,
+            utcNow,
+            reason,
+            revokedByIp,
+            cancellationToken);
 
-        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        if (revokedTokens > 0 || revokedSessions > 0)
         {
-            DateTime utcNow = DateTime.UtcNow;
-
-            await _unitOfWork.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-            try
-            {
-                IReadOnlyList<RefreshToken> familyTokens = await refreshTokenRepo.FindAsync(
-                    rt => rt.FamilyId == familyId,
-                    cancellationToken);
-
-                if (familyTokens.Count == 0)
-                {
-                    await _unitOfWork.CommitTransactionAsync(cancellationToken);
-                    return;
-                }
-
-                List<int> familyTokenIds = familyTokens.Select(rt => rt.Id).ToList();
-                IReadOnlyList<UserSession> activeSessions = await sessionRepo.FindAsync(
-                    s => familyTokenIds.Contains(s.RefreshTokenId) && s.RevokedAtUtc == null,
-                    cancellationToken);
-
-                int revokedTokenCount = 0;
-                foreach (RefreshToken token in familyTokens)
-                {
-                    if (token.RevokedAtUtc is null)
-                    {
-                        token.RevokedAtUtc = utcNow;
-                        token.RevokedByIp = revokedByIp;
-                        token.RevokedReason = reason;
-                        refreshTokenRepo.Update(token);
-                        revokedTokenCount++;
-                    }
-                }
-
-                foreach (UserSession activeSession in activeSessions)
-                {
-                    activeSession.RevokedAtUtc = utcNow;
-                    activeSession.RevokedReason = reason;
-                    sessionRepo.Update(activeSession);
-                }
-
-                if (revokedTokenCount > 0 || activeSessions.Count > 0)
-                {
-                    await _unitOfWork.SaveChangesAsync(cancellationToken);
-                }
-
-                await _unitOfWork.CommitTransactionAsync(cancellationToken);
-
-                _logger.LogWarning(
-                    "RefreshTokenFamilyRevoked: FamilyId={FamilyId}, RevokedTokens={RevokedTokens}, RevokedSessions={RevokedSessions}, Reason={Reason}",
-                    familyId,
-                    revokedTokenCount,
-                    activeSessions.Count,
-                    reason);
-
-                return;
-            }
-            catch (ConcurrencyException) when (attempt < maxAttempts)
-            {
-                await SafeRollbackAsync(cancellationToken);
-            }
-            catch
-            {
-                await SafeRollbackAsync(cancellationToken);
-                throw;
-            }
+            _logger.LogWarning(
+                "RefreshTokenFamilyRevoked: FamilyId={FamilyId}, RevokedTokens={RevokedTokens}, RevokedSessions={RevokedSessions}, Reason={Reason}",
+                familyId,
+                revokedTokens,
+                revokedSessions,
+                reason);
         }
     }
 
