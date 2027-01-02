@@ -5,6 +5,7 @@ using EnterpriseManagement.Persistence.Context;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
 
 namespace EnterpriseManagement.Persistence.Repositories;
 
@@ -17,11 +18,17 @@ public sealed class AuthSessionStore : IAuthSessionStore
     private const int MaxDeadlockRetries = 3;
 
     private readonly ApplicationDbContext _dbContext;
+    private readonly ILogger<AuthSessionStore> _logger;
+    private bool _hasFailedRollback;
 
-    public AuthSessionStore(ApplicationDbContext dbContext)
+    public AuthSessionStore(
+        ApplicationDbContext dbContext,
+        ILogger<AuthSessionStore> logger)
     {
         ArgumentNullException.ThrowIfNull(dbContext);
+        ArgumentNullException.ThrowIfNull(logger);
         _dbContext = dbContext;
+        _logger = logger;
     }
 
     public async Task<(int RevokedTokens, int RevokedSessions)> RevokeFamilyAsync(
@@ -31,6 +38,7 @@ public sealed class AuthSessionStore : IAuthSessionStore
         string? revokedByIp,
         CancellationToken cancellationToken = default)
     {
+        ThrowIfCorrupted();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(familyId);
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
 
@@ -70,7 +78,16 @@ public sealed class AuthSessionStore : IAuthSessionStore
             }
             catch (Exception ex) when (IsSqlDeadlock(ex) && attempt < MaxDeadlockRetries)
             {
-                await SafeRollbackAsync(transaction);
+                _logger.LogWarning(
+                    "AuthSessionStoreDeadlockRetry: FamilyId={FamilyId}, Attempt={Attempt}, SqlError=1205",
+                    familyId,
+                    attempt);
+
+                bool rolledBack = await SafeRollbackAsync(transaction);
+                if (!rolledBack)
+                {
+                    throw;
+                }
             }
             catch (Exception ex) when (IsSqlDeadlock(ex))
             {
@@ -94,6 +111,7 @@ public sealed class AuthSessionStore : IAuthSessionStore
         DateTime accessedAtUtc,
         CancellationToken cancellationToken = default)
     {
+        ThrowIfCorrupted();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(userSessionId);
 
         if (accessedAtUtc.Kind != DateTimeKind.Utc)
@@ -112,6 +130,15 @@ public sealed class AuthSessionStore : IAuthSessionStore
         return updatedRows > 0;
     }
 
+    private void ThrowIfCorrupted()
+    {
+        if (_hasFailedRollback)
+        {
+            throw new InvalidOperationException(
+                "This AuthSessionStore cannot be reused after a failed transaction rollback.");
+        }
+    }
+
     private static bool IsSqlDeadlock(Exception? exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
@@ -125,15 +152,19 @@ public sealed class AuthSessionStore : IAuthSessionStore
         return false;
     }
 
-    private static async Task SafeRollbackAsync(IDbContextTransaction transaction)
+    private async Task<bool> SafeRollbackAsync(IDbContextTransaction transaction)
     {
         try
         {
             await transaction.RollbackAsync(CancellationToken.None);
+            _dbContext.ChangeTracker.Clear();
+            return true;
         }
         catch
         {
-            // Preserve the original failure when rollback also fails.
+            _hasFailedRollback = true;
+            _dbContext.ChangeTracker.Clear();
+            return false;
         }
     }
 }

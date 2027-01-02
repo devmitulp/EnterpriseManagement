@@ -1,3 +1,5 @@
+using System.Data;
+using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -11,9 +13,11 @@ using EnterpriseManagement.Infrastructure;
 using EnterpriseManagement.Infrastructure.Security;
 using EnterpriseManagement.Persistence;
 using EnterpriseManagement.Persistence.Context;
+using EnterpriseManagement.Persistence.Repositories;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
@@ -505,59 +509,123 @@ public sealed class RefreshTokenLifecycleTests : IAsyncLifetime
         (SessionTokenResult s1, _) = await CreateSessionAsync("real-deadlock");
         string connStr = $"Server=(localdb)\\mssqllocaldb;Database={_dbName};Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=True";
 
-        using Barrier lockAcquiredBarrier = new(2);
-        using CancellationTokenSource deadlockTriggeredCts = new(TimeSpan.FromSeconds(15));
+        CaptureLogger<AuthSessionStore> storeLogger = new();
+        using ManualResetEventSlim sessionLocked = new(false);
+        using CancellationTokenSource cts = new(TimeSpan.FromSeconds(20));
 
-        // Task A: holds X lock on RefreshTokens with DEADLOCK_PRIORITY HIGH, then requests X lock on UserSessions
-        // after Task B has locked UserSessions, forcing SQL Server to choose AuthSessionStore as deadlock victim
-        // OR Task A releases its lock once Task B retries and succeeds.
+        // Connection A holds X-lock on UserSessions (Resource Y) with DEADLOCK_PRIORITY HIGH,
+        // waits until AuthSessionStore acquires X-lock on RefreshTokens (Resource X) and blocks on UserSessions,
+        // then Connection A requests RefreshTokens (Resource X) -> true circular deadlock -> SQL Server kills AuthSessionStore with 1205.
         Task lockerTask = Task.Run(async () =>
         {
             await using SqlConnection conn = new(connStr);
-            await conn.OpenAsync();
+            await conn.OpenAsync(cts.Token);
             await using (SqlCommand prio = new("SET DEADLOCK_PRIORITY HIGH;", conn))
             {
-                await prio.ExecuteNonQueryAsync();
+                await prio.ExecuteNonQueryAsync(cts.Token);
             }
 
-            await using SqlTransaction tx = (SqlTransaction)await conn.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-            await using (SqlCommand cmd1 = new("UPDATE RefreshTokens SET RevokedReason = 'LockA' WHERE FamilyId = @fid;", conn, tx))
+            await using SqlTransaction tx = (SqlTransaction)await conn.BeginTransactionAsync(IsolationLevel.Serializable, cts.Token);
+            await using (SqlCommand lockSession = new(
+                "UPDATE UserSessions SET LastAccessedAtUtc = GETUTCDATE() WHERE UserSessionId = @sid;",
+                conn,
+                tx))
             {
-                cmd1.Parameters.AddWithValue("@fid", s1.FamilyId);
-                await cmd1.ExecuteNonQueryAsync();
+                lockSession.Parameters.AddWithValue("@sid", s1.UserSessionId);
+                await lockSession.ExecuteNonQueryAsync(cts.Token);
             }
 
-            lockAcquiredBarrier.SignalAndWait();
-            await Task.Delay(150);
-            await tx.CommitAsync();
-        });
+            sessionLocked.Set();
 
-        Task revokerTask = Task.Run(async () =>
+            // Wait deterministically via sys.dm_tran_locks until another SPID is blocked waiting on UserSessions
+            // (which guarantees AuthSessionStore already holds X-lock on RefreshTokens!)
+            await using (SqlConnection monitorConn = new(connStr))
+            {
+                await monitorConn.OpenAsync(cts.Token);
+                DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+                while (DateTime.UtcNow < deadline)
+                {
+                    await using SqlCommand checkWait = new(
+                        "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id <> 0;",
+                        monitorConn);
+                    int blockedCount = (int)(await checkWait.ExecuteScalarAsync(cts.Token) ?? 0);
+                    if (blockedCount > 0)
+                    {
+                        break;
+                    }
+
+                    await Task.Delay(20, cts.Token);
+                }
+            }
+
+            await using (SqlCommand requestRefreshTokens = new(
+                "UPDATE RefreshTokens SET RevokedReason = 'ForceCycle' WHERE FamilyId = @fid;",
+                conn,
+                tx))
+            {
+                requestRefreshTokens.Parameters.AddWithValue("@fid", s1.FamilyId);
+                await requestRefreshTokens.ExecuteNonQueryAsync(cts.Token);
+            }
+
+            await tx.CommitAsync(cts.Token);
+        }, cts.Token);
+
+        Task<(int RevokedTokens, int RevokedSessions)> revokerTask = Task.Run(async () =>
         {
-            lockAcquiredBarrier.SignalAndWait();
+            sessionLocked.Wait(cts.Token);
             using IServiceScope scope = _provider.CreateScope();
-            IRefreshTokenService svc = scope.ServiceProvider.GetRequiredService<IRefreshTokenService>();
-            await svc.RevokeFamilyAsync(s1.FamilyId, "Deadlock recovery test", "127.0.0.1", deadlockTriggeredCts.Token);
-        });
+            ApplicationDbContext db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            AuthSessionStore store = new(db, storeLogger);
+            return await store.RevokeFamilyAsync(s1.FamilyId, DateTime.UtcNow, "Real deadlock recovery", "127.0.0.1", cts.Token);
+        }, cts.Token);
 
         await Task.WhenAll(lockerTask, revokerTask);
+        (int revokedTokens, int revokedSessions) = await revokerTask;
+
+        Assert.Contains(storeLogger.Messages, m => m.Contains("AuthSessionStoreDeadlockRetry", StringComparison.Ordinal) && m.Contains("SqlError=1205", StringComparison.Ordinal));
+        Assert.Equal(1, revokedTokens);
+        Assert.Equal(1, revokedSessions);
 
         using IServiceScope verifyScope = _provider.CreateScope();
-        ApplicationDbContext db = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        Assert.Equal(0, await db.RefreshTokens.CountAsync(t => t.FamilyId == s1.FamilyId && t.RevokedAtUtc == null));
-        Assert.Equal(0, await db.UserSessions.CountAsync(s => s.Id == s1.UserSessionId && s.RevokedAtUtc == null));
+        ApplicationDbContext verifyDb = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        Assert.Equal(0, await verifyDb.RefreshTokens.CountAsync(t => t.FamilyId == s1.FamilyId && t.RevokedAtUtc == null));
+        Assert.Equal(0, await verifyDb.UserSessions.CountAsync(s => s.Id == s1.UserSessionId && s.RevokedAtUtc == null));
     }
 
     [Fact]
-    public async Task RevokeFamily_SqlServerExecutionPlan_UsesFamilyAndRefreshTokenIndexes()
+    public async Task RevokeFamily_EfCoreGeneratedSql_ExecutionPlan_Check()
     {
-        (SessionTokenResult s1, _) = await CreateSessionAsync("plan-check");
+        // Seed 50 independent families so SQL Server's optimizer evaluates realistic multi-family cardinality
+        SessionTokenResult target = default!;
+        for (int i = 0; i < 50; i++)
+        {
+            (SessionTokenResult s, _) = await CreateSessionAsync($"plan-seed-{i}");
+            if (i == 25)
+            {
+                target = s;
+            }
+        }
+
         string connStr = $"Server=(localdb)\\mssqllocaldb;Database={_dbName};Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=True";
+        CapturingCommandInterceptor interceptor = new();
 
-        await using SqlConnection conn = new(connStr);
-        await conn.OpenAsync();
+        DbContextOptions<ApplicationDbContext> opts = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseSqlServer(connStr)
+            .AddInterceptors(interceptor)
+            .Options;
 
-        await using (SqlCommand onCmd = new("SET STATISTICS XML ON;", conn))
+        await using (ApplicationDbContext interceptDb = new(opts))
+        {
+            AuthSessionStore store = new(interceptDb, NullLogger<AuthSessionStore>.Instance);
+            await store.RevokeFamilyAsync(target.FamilyId, DateTime.UtcNow, "Capture EF SQL", "127.0.0.1");
+        }
+
+        Assert.Equal(2, interceptor.CapturedCommands.Count);
+
+        await using SqlConnection planConn = new(connStr);
+        await planConn.OpenAsync();
+        await using SqlTransaction planTx = (SqlTransaction)await planConn.BeginTransactionAsync();
+        await using (SqlCommand onCmd = new("SET STATISTICS XML ON;", planConn, planTx))
         {
             await onCmd.ExecuteNonQueryAsync();
         }
@@ -584,31 +652,151 @@ public sealed class RefreshTokenLifecycleTests : IAsyncLifetime
             return string.Empty;
         }
 
-        string plan1;
-        await using (SqlCommand q1 = new(
-            "SELECT RefreshTokenId FROM RefreshTokens WITH (INDEX(IX_RefreshTokens_FamilyId)) WHERE FamilyId = @p0 AND RevokedAtUtc IS NULL;",
-            conn))
+        List<string> plans = [];
+        foreach ((string sql, List<(string Name, object? Value, SqlDbType DbType)> parameters) in interceptor.CapturedCommands)
         {
-            q1.Parameters.AddWithValue("@p0", s1.FamilyId);
-            plan1 = await ReadPlanXmlAsync(q1);
+            await using SqlCommand cmd = new(sql, planConn, planTx);
+            foreach ((string name, object? value, SqlDbType dbType) in parameters)
+            {
+                SqlParameter p = cmd.Parameters.Add(name, dbType);
+                p.Value = value ?? DBNull.Value;
+            }
+
+            string xml = await ReadPlanXmlAsync(cmd);
+            if (!string.IsNullOrEmpty(xml))
+            {
+                plans.Add(xml);
+            }
         }
 
-        string plan2;
-        await using (SqlCommand q2 = new(
-            "SELECT UserSessionId FROM UserSessions WITH (INDEX(IX_UserSessions_RefreshTokenId)) WHERE RevokedAtUtc IS NULL AND EXISTS (SELECT 1 FROM RefreshTokens WHERE FamilyId = @p0 AND RefreshTokenId = UserSessions.RefreshTokenId);",
-            conn))
-        {
-            q2.Parameters.AddWithValue("@p0", s1.FamilyId);
-            plan2 = await ReadPlanXmlAsync(q2);
-        }
-
-        await using (SqlCommand offCmd = new("SET STATISTICS XML OFF;", conn))
+        await using (SqlCommand offCmd = new("SET STATISTICS XML OFF;", planConn, planTx))
         {
             await offCmd.ExecuteNonQueryAsync();
         }
 
-        Assert.Contains("IX_RefreshTokens_FamilyId", plan1);
-        Assert.Contains("IX_UserSessions_RefreshTokenId", plan2);
+        await planTx.RollbackAsync();
+
+        Assert.Equal(2, plans.Count);
+        Assert.Contains("IX_RefreshTokens_FamilyId", plans[0]);
+        Assert.Contains("IX_UserSessions_RefreshTokenId", plans[1]);
+    }
+
+    [Fact]
+    public async Task PreviousCertificateValidation_RejectsInvalidConfigs_AndSupportsMultipleRotation()
+    {
+        string cert1Path = Path.Combine(Path.GetTempPath(), $"em-prev1-{RandomNumberGenerator.GetInt32(1000, 9999)}.pfx");
+        string cert2Path = Path.Combine(Path.GetTempPath(), $"em-prev2-{RandomNumberGenerator.GetInt32(1000, 9999)}.pfx");
+        string cert3Path = Path.Combine(Path.GetTempPath(), $"em-curr3-{RandomNumberGenerator.GetInt32(1000, 9999)}.pfx");
+        string pubOnlyPath = Path.Combine(Path.GetTempPath(), $"em-prevpub-{RandomNumberGenerator.GetInt32(1000, 9999)}.cer");
+        string corruptPath = Path.Combine(Path.GetTempPath(), $"em-prevbad-{RandomNumberGenerator.GetInt32(1000, 9999)}.pfx");
+        string certPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+
+        try
+        {
+            foreach (string path in new[] { cert1Path, cert2Path, cert3Path })
+            {
+                using RSA rsa = RSA.Create(2048);
+                CertificateRequest req = new($"CN=EM-{Path.GetFileNameWithoutExtension(path)}", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                using X509Certificate2 cert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(30));
+                File.WriteAllBytes(path, cert.Export(X509ContentType.Pfx, certPassword));
+                if (path == cert1Path)
+                {
+                    File.WriteAllBytes(pubOnlyPath, cert.Export(X509ContentType.Cert));
+                }
+            }
+
+            File.WriteAllText(corruptPath, "not-a-valid-pkcs12");
+
+            // Missing previous certificate must fail startup
+            Assert.Throws<InvalidOperationException>(() =>
+                BuildCertificateServiceProvider(_keyRingPath, cert3Path, certPassword, ["C:\\nonexistent\\prev.pfx"]));
+
+            // Corrupt previous certificate must fail startup
+            Assert.Throws<InvalidOperationException>(() =>
+                BuildCertificateServiceProvider(_keyRingPath, cert3Path, certPassword, [corruptPath]));
+
+            // Public-only previous certificate (no private key) must fail startup
+            Assert.Throws<InvalidOperationException>(() =>
+                BuildCertificateServiceProvider(_keyRingPath, cert3Path, certPassword, [pubOnlyPath]));
+
+            // Multiple previous certificates: payloads protected under cert1 and cert2 remain decryptable under cert3
+            string payload1;
+            await using (ServiceProvider p1 = BuildCertificateServiceProvider(_keyRingPath, cert1Path, certPassword))
+            {
+                payload1 = p1.GetRequiredService<IDataProtectionProvider>()
+                    .CreateProtector("EnterpriseManagement.Auth.SessionTokens.v1")
+                    .Protect("payload-under-cert1");
+            }
+
+            string payload2;
+            await using (ServiceProvider p2 = BuildCertificateServiceProvider(_keyRingPath, cert2Path, certPassword, [cert1Path]))
+            {
+                payload2 = p2.GetRequiredService<IDataProtectionProvider>()
+                    .CreateProtector("EnterpriseManagement.Auth.SessionTokens.v1")
+                    .Protect("payload-under-cert2");
+            }
+
+            await using ServiceProvider p3 = BuildCertificateServiceProvider(_keyRingPath, cert3Path, certPassword, [cert1Path, cert2Path]);
+            IDataProtector p3Protector = p3.GetRequiredService<IDataProtectionProvider>()
+                .CreateProtector("EnterpriseManagement.Auth.SessionTokens.v1");
+
+            Assert.Equal("payload-under-cert1", p3Protector.Unprotect(payload1));
+            Assert.Equal("payload-under-cert2", p3Protector.Unprotect(payload2));
+        }
+        finally
+        {
+            foreach (string path in new[] { cert1Path, cert2Path, cert3Path, pubOnlyPath, corruptPath })
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AmbiguousCommitRecovery_WhenConcurrentlyReplaced_ReturnsTokenReused()
+    {
+        (SessionTokenResult s1, string raw1) = await CreateSessionAsync("ambig-conc-replaced");
+
+        using IServiceScope scope = _provider.CreateScope();
+        IUnitOfWork realUow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        IAuthSessionStore store = scope.ServiceProvider.GetRequiredService<IAuthSessionStore>();
+        ITokenService tokenSvc = scope.ServiceProvider.GetRequiredService<ITokenService>();
+        IDataProtectionProvider dp = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
+        IOptions<RefreshTokenSettings> opts = scope.ServiceProvider.GetRequiredService<IOptions<RefreshTokenSettings>>();
+
+        // Simulate commit failing before landing while an external request concurrently replaces existingToken
+        AmbiguousCommitUnitOfWork wrapperUow = new(
+            realUow,
+            commitSucceedsBeforeThrowing: false,
+            onBeforeThrow: async () =>
+            {
+                using IServiceScope otherScope = _provider.CreateScope();
+                await otherScope.ServiceProvider.GetRequiredService<IRefreshTokenService>()
+                    .RotateAsync(new RefreshTokenRotationRequest(raw1, "127.0.0.2", "ConcurrentWinner"));
+            });
+
+        RefreshTokenService sut = new(wrapperUow, store, tokenSvc, dp, opts, NullLogger<RefreshTokenService>.Instance);
+        RefreshTokenRotationResult res = await sut.RotateAsync(new RefreshTokenRotationRequest(raw1, "127.0.0.1", "Loser"));
+
+        Assert.False(res.Succeeded);
+        Assert.Equal(RefreshTokenFailureReason.TokenReused, res.FailureReason);
+        Assert.NotEqual(0, s1.FamilyId);
+    }
+
+    [Fact]
+    public async Task AuthSessionStore_FailedRollback_PreventsUnsafeContextReuse()
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        ApplicationDbContext db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        AuthSessionStore store = new(db, NullLogger<AuthSessionStore>.Instance);
+
+        typeof(AuthSessionStore).GetField("_hasFailedRollback", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(store, true);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.RevokeFamilyAsync(1, DateTime.UtcNow, "Test", "127.0.0.1"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.TouchSessionActivityAsync(1, DateTime.UtcNow));
     }
 
     [Fact]
@@ -876,10 +1064,99 @@ public sealed class RefreshTokenLifecycleTests : IAsyncLifetime
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
+    private sealed class CaptureLogger<T> : ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Messages.Add(formatter(state, exception));
+    }
+
+    private sealed class CapturingCommandInterceptor : DbCommandInterceptor
+    {
+        public List<(string Sql, List<(string Name, object? Value, SqlDbType DbType)> Parameters)> CapturedCommands { get; } = [];
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result)
+        {
+            Capture(command);
+            return base.ReaderExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Capture(command);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override InterceptionResult<object> ScalarExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<object> result)
+        {
+            Capture(command);
+            return base.ScalarExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<object> result,
+            CancellationToken cancellationToken = default)
+        {
+            Capture(command);
+            return base.ScalarExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override InterceptionResult<int> NonQueryExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result)
+        {
+            Capture(command);
+            return base.NonQueryExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            Capture(command);
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        private void Capture(DbCommand command)
+        {
+            if (!command.CommandText.Contains("UPDATE", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            List<(string, object?, SqlDbType)> parameters = [];
+            foreach (DbParameter p in command.Parameters)
+            {
+                SqlDbType sqlType = p is SqlParameter sp ? sp.SqlDbType : SqlDbType.NVarChar;
+                parameters.Add((p.ParameterName, p.Value, sqlType));
+            }
+
+            CapturedCommands.Add((command.CommandText, parameters));
+        }
+    }
+
     private sealed class AmbiguousCommitUnitOfWork(
         IUnitOfWork inner,
         bool commitSucceedsBeforeThrowing,
-        bool failRequery = false) : IUnitOfWork
+        bool failRequery = false,
+        Func<Task>? onBeforeThrow = null) : IUnitOfWork
     {
         private bool _commitThrown;
 
@@ -904,6 +1181,11 @@ public sealed class RefreshTokenLifecycleTests : IAsyncLifetime
             else
             {
                 await inner.RollbackTransactionAsync(cancellationToken);
+            }
+
+            if (onBeforeThrow is not null)
+            {
+                await onBeforeThrow();
             }
 
             _commitThrown = true;

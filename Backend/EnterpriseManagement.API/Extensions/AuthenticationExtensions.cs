@@ -128,62 +128,51 @@ public static class AuthenticationExtensions
 
             case "CERTIFICATE":
                 string? certPath = configuration["DataProtection:CertificatePath"];
-                if (string.IsNullOrWhiteSpace(certPath) || !File.Exists(certPath))
-                {
-                    throw new InvalidOperationException(
-                        "DataProtection:CertificatePath must point to a valid PKCS#12 certificate file when KeyProtectionMode is 'Certificate'.");
-                }
-
                 string? certPassword = configuration["DataProtection:CertificatePassword"];
-                X509Certificate2 certificate;
-                try
-                {
-                    certificate = X509CertificateLoader.LoadPkcs12FromFile(certPath, certPassword);
-                }
-                catch (CryptographicException ex)
-                {
-                    throw new InvalidOperationException(
-                        "Failed to load the Data Protection certificate from DataProtection:CertificatePath.",
-                        ex);
-                }
+                X509Certificate2 primaryCert = LoadAndValidateCertificate(
+                    certPath,
+                    certPassword,
+                    requireNotExpired: true,
+                    settingName: "DataProtection:CertificatePath");
 
-                if (!certificate.HasPrivateKey)
-                {
-                    certificate.Dispose();
-                    throw new InvalidOperationException(
-                        "The configured Data Protection certificate does not contain a private key.");
-                }
-
-                DateTime utcNow = DateTime.UtcNow;
-                if (utcNow < certificate.NotBefore.ToUniversalTime() || utcNow > certificate.NotAfter.ToUniversalTime())
-                {
-                    certificate.Dispose();
-                    throw new InvalidOperationException(
-                        "The configured Data Protection certificate is expired or not yet valid.");
-                }
-
-                dataProtection.ProtectKeysWithCertificate(certificate);
-
+                List<X509Certificate2> previousCerts = [];
                 string[]? previousCertPaths = configuration
                     .GetSection("DataProtection:PreviousCertificatePaths")
                     .Get<string[]>();
+
                 if (previousCertPaths is { Length: > 0 })
                 {
-                    List<X509Certificate2> previousCerts = [];
-                    foreach (string prevPath in previousCertPaths)
+                    string? prevPassword = configuration["DataProtection:PreviousCertificatePassword"] ?? certPassword;
+                    try
                     {
-                        if (!string.IsNullOrWhiteSpace(prevPath) && File.Exists(prevPath))
+                        foreach (string prevPath in previousCertPaths)
                         {
-                            string? prevPassword = configuration["DataProtection:PreviousCertificatePassword"] ?? certPassword;
-                            previousCerts.Add(X509CertificateLoader.LoadPkcs12FromFile(prevPath, prevPassword));
+                            X509Certificate2 prevCert = LoadAndValidateCertificate(
+                                prevPath,
+                                prevPassword,
+                                requireNotExpired: false,
+                                settingName: "DataProtection:PreviousCertificatePaths");
+                            previousCerts.Add(prevCert);
                         }
                     }
-
-                    if (previousCerts.Count > 0)
+                    catch
                     {
-                        dataProtection.UnprotectKeysWithAnyCertificate(previousCerts.ToArray());
+                        primaryCert.Dispose();
+                        foreach (X509Certificate2 loaded in previousCerts)
+                        {
+                            loaded.Dispose();
+                        }
+
+                        throw;
                     }
                 }
+
+                dataProtection.ProtectKeysWithCertificate(primaryCert);
+                if (previousCerts.Count > 0)
+                {
+                    dataProtection.UnprotectKeysWithAnyCertificate([.. previousCerts]);
+                }
+
                 break;
 
             case "EXTERNAL":
@@ -204,6 +193,51 @@ public static class AuthenticationExtensions
                 throw new InvalidOperationException(
                     "DataProtection:KeyProtectionMode must be 'Dpapi', 'Certificate', or 'External' in non-Development environments.");
         }
+    }
+
+    private static X509Certificate2 LoadAndValidateCertificate(
+        string? certPath,
+        string? certPassword,
+        bool requireNotExpired,
+        string settingName)
+    {
+        if (string.IsNullOrWhiteSpace(certPath) || !File.Exists(certPath))
+        {
+            throw new InvalidOperationException(
+                $"{settingName} must point to an existing PKCS#12 certificate file.");
+        }
+
+        X509Certificate2 certificate;
+        try
+        {
+            certificate = X509CertificateLoader.LoadPkcs12FromFile(certPath, certPassword);
+        }
+        catch (CryptographicException ex)
+        {
+            throw new InvalidOperationException(
+                $"Failed to load the Data Protection certificate from {settingName}.",
+                ex);
+        }
+
+        if (!certificate.HasPrivateKey)
+        {
+            certificate.Dispose();
+            throw new InvalidOperationException(
+                $"The Data Protection certificate configured in {settingName} does not contain a private key.");
+        }
+
+        if (requireNotExpired)
+        {
+            DateTime utcNow = DateTime.UtcNow;
+            if (utcNow < certificate.NotBefore.ToUniversalTime() || utcNow > certificate.NotAfter.ToUniversalTime())
+            {
+                certificate.Dispose();
+                throw new InvalidOperationException(
+                    $"The Data Protection certificate configured in {settingName} is expired or not yet valid.");
+            }
+        }
+
+        return certificate;
     }
 
     private static void ValidateKeyRingDirectoryWritable(DirectoryInfo directory)
