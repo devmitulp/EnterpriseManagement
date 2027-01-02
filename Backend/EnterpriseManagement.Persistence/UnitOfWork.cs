@@ -20,6 +20,7 @@ public sealed class UnitOfWork : IUnitOfWork
     private readonly ConcurrentDictionary<Type, object> _repositories = new();
     private IDbContextTransaction? _currentTransaction;
     private bool _disposed;
+    private bool _hasFailedRollback;
 
     public UnitOfWork(ApplicationDbContext dbContext)
     {
@@ -42,6 +43,7 @@ public sealed class UnitOfWork : IUnitOfWork
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfCorrupted();
 
         try
         {
@@ -82,7 +84,7 @@ public sealed class UnitOfWork : IUnitOfWork
         49920   // Cannot process request (too many operations)
     ];
 
-    private static bool IsSqlDeadlock(Exception? exception)
+    internal static bool IsSqlDeadlock(Exception? exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
@@ -95,7 +97,7 @@ public sealed class UnitOfWork : IUnitOfWork
         return false;
     }
 
-    private static bool IsTransientSqlFailure(Exception? exception)
+    internal static bool IsTransientSqlFailure(Exception? exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
@@ -123,6 +125,7 @@ public sealed class UnitOfWork : IUnitOfWork
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfCorrupted();
 
         if (_currentTransaction is not null)
         {
@@ -173,10 +176,11 @@ public sealed class UnitOfWork : IUnitOfWork
         Exception? primaryException = null;
         try
         {
-            await transaction.RollbackAsync(cancellationToken);
+            await transaction.RollbackAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
+            _hasFailedRollback = true;
             primaryException = ex;
             throw;
         }
@@ -184,6 +188,15 @@ public sealed class UnitOfWork : IUnitOfWork
         {
             _dbContext.ChangeTracker.Clear();
             await CleanupTransactionAsync(transaction, primaryException);
+        }
+    }
+
+    private void ThrowIfCorrupted()
+    {
+        if (_hasFailedRollback)
+        {
+            throw new InvalidOperationException(
+                "This UnitOfWork cannot be reused after a failed transaction rollback.");
         }
     }
 

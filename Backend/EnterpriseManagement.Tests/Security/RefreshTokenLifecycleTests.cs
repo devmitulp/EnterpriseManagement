@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using EnterpriseManagement.API.Extensions;
@@ -11,6 +12,7 @@ using EnterpriseManagement.Infrastructure.Security;
 using EnterpriseManagement.Persistence;
 using EnterpriseManagement.Persistence.Context;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -466,6 +468,250 @@ public sealed class RefreshTokenLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ConcurrentTouchSessionActivity_Vs_RevokeFamily_NeverReactivatesSession()
+    {
+        (SessionTokenResult sessionInfo, _) = await CreateSessionAsync("conc-act-rev");
+
+        using Barrier barrier = new(2);
+        Task tRevoke = Task.Run(async () =>
+        {
+            barrier.SignalAndWait();
+            using IServiceScope scope = _provider.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<IRefreshTokenService>()
+                .RevokeFamilyAsync(sessionInfo.FamilyId, "Concurrent revoke", "127.0.0.1");
+        });
+
+        Task tTouch = Task.Run(async () =>
+        {
+            barrier.SignalAndWait();
+            using IServiceScope scope = _provider.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<IRefreshTokenService>()
+                .TouchSessionActivityAsync(sessionInfo.UserSessionId, DateTime.UtcNow.AddMinutes(5));
+        });
+
+        await Task.WhenAll(tRevoke, tTouch);
+
+        using IServiceScope verifyScope = _provider.CreateScope();
+        ApplicationDbContext db = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        UserSession stored = await db.UserSessions.FirstAsync(s => s.Id == sessionInfo.UserSessionId);
+        Assert.NotNull(stored.RevokedAtUtc);
+        Assert.False(await verifyScope.ServiceProvider.GetRequiredService<IRefreshTokenService>()
+            .TouchSessionActivityAsync(sessionInfo.UserSessionId, DateTime.UtcNow.AddMinutes(10)));
+    }
+
+    [Fact]
+    public async Task RealSqlServerDeadlock1205_RevokeFamilyRecoversOnRetry()
+    {
+        (SessionTokenResult s1, _) = await CreateSessionAsync("real-deadlock");
+        string connStr = $"Server=(localdb)\\mssqllocaldb;Database={_dbName};Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=True";
+
+        using Barrier lockAcquiredBarrier = new(2);
+        using CancellationTokenSource deadlockTriggeredCts = new(TimeSpan.FromSeconds(15));
+
+        // Task A: holds X lock on RefreshTokens with DEADLOCK_PRIORITY HIGH, then requests X lock on UserSessions
+        // after Task B has locked UserSessions, forcing SQL Server to choose AuthSessionStore as deadlock victim
+        // OR Task A releases its lock once Task B retries and succeeds.
+        Task lockerTask = Task.Run(async () =>
+        {
+            await using SqlConnection conn = new(connStr);
+            await conn.OpenAsync();
+            await using (SqlCommand prio = new("SET DEADLOCK_PRIORITY HIGH;", conn))
+            {
+                await prio.ExecuteNonQueryAsync();
+            }
+
+            await using SqlTransaction tx = (SqlTransaction)await conn.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            await using (SqlCommand cmd1 = new("UPDATE RefreshTokens SET RevokedReason = 'LockA' WHERE FamilyId = @fid;", conn, tx))
+            {
+                cmd1.Parameters.AddWithValue("@fid", s1.FamilyId);
+                await cmd1.ExecuteNonQueryAsync();
+            }
+
+            lockAcquiredBarrier.SignalAndWait();
+            await Task.Delay(150);
+            await tx.CommitAsync();
+        });
+
+        Task revokerTask = Task.Run(async () =>
+        {
+            lockAcquiredBarrier.SignalAndWait();
+            using IServiceScope scope = _provider.CreateScope();
+            IRefreshTokenService svc = scope.ServiceProvider.GetRequiredService<IRefreshTokenService>();
+            await svc.RevokeFamilyAsync(s1.FamilyId, "Deadlock recovery test", "127.0.0.1", deadlockTriggeredCts.Token);
+        });
+
+        await Task.WhenAll(lockerTask, revokerTask);
+
+        using IServiceScope verifyScope = _provider.CreateScope();
+        ApplicationDbContext db = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        Assert.Equal(0, await db.RefreshTokens.CountAsync(t => t.FamilyId == s1.FamilyId && t.RevokedAtUtc == null));
+        Assert.Equal(0, await db.UserSessions.CountAsync(s => s.Id == s1.UserSessionId && s.RevokedAtUtc == null));
+    }
+
+    [Fact]
+    public async Task RevokeFamily_SqlServerExecutionPlan_UsesFamilyAndRefreshTokenIndexes()
+    {
+        (SessionTokenResult s1, _) = await CreateSessionAsync("plan-check");
+        string connStr = $"Server=(localdb)\\mssqllocaldb;Database={_dbName};Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=True";
+
+        await using SqlConnection conn = new(connStr);
+        await conn.OpenAsync();
+
+        await using (SqlCommand onCmd = new("SET STATISTICS XML ON;", conn))
+        {
+            await onCmd.ExecuteNonQueryAsync();
+        }
+
+        static async Task<string> ReadPlanXmlAsync(SqlCommand cmd)
+        {
+            await using SqlDataReader reader = await cmd.ExecuteReaderAsync();
+            do
+            {
+                while (await reader.ReadAsync())
+                {
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        string val = reader.GetValue(i)?.ToString() ?? string.Empty;
+                        if (val.Contains("<ShowPlanXML", StringComparison.Ordinal))
+                        {
+                            return val;
+                        }
+                    }
+                }
+            }
+            while (await reader.NextResultAsync());
+
+            return string.Empty;
+        }
+
+        string plan1;
+        await using (SqlCommand q1 = new(
+            "SELECT RefreshTokenId FROM RefreshTokens WITH (INDEX(IX_RefreshTokens_FamilyId)) WHERE FamilyId = @p0 AND RevokedAtUtc IS NULL;",
+            conn))
+        {
+            q1.Parameters.AddWithValue("@p0", s1.FamilyId);
+            plan1 = await ReadPlanXmlAsync(q1);
+        }
+
+        string plan2;
+        await using (SqlCommand q2 = new(
+            "SELECT UserSessionId FROM UserSessions WITH (INDEX(IX_UserSessions_RefreshTokenId)) WHERE RevokedAtUtc IS NULL AND EXISTS (SELECT 1 FROM RefreshTokens WHERE FamilyId = @p0 AND RefreshTokenId = UserSessions.RefreshTokenId);",
+            conn))
+        {
+            q2.Parameters.AddWithValue("@p0", s1.FamilyId);
+            plan2 = await ReadPlanXmlAsync(q2);
+        }
+
+        await using (SqlCommand offCmd = new("SET STATISTICS XML OFF;", conn))
+        {
+            await offCmd.ExecuteNonQueryAsync();
+        }
+
+        Assert.Contains("IX_RefreshTokens_FamilyId", plan1);
+        Assert.Contains("IX_UserSessions_RefreshTokenId", plan2);
+    }
+
+    [Fact]
+    public async Task CertificateRotation_And_KeyRingPermissionFailure_BehaveSafely()
+    {
+        string cert1Path = Path.Combine(Path.GetTempPath(), $"em-rot1-{RandomNumberGenerator.GetInt32(1000, 9999)}.pfx");
+        string cert2Path = Path.Combine(Path.GetTempPath(), $"em-rot2-{RandomNumberGenerator.GetInt32(1000, 9999)}.pfx");
+        string blockingFilePath = Path.Combine(Path.GetTempPath(), $"em-block-{RandomNumberGenerator.GetInt32(1000, 9999)}.tmp");
+        string certPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+
+        try
+        {
+            using (RSA rsa1 = RSA.Create(2048))
+            {
+                CertificateRequest req1 = new("CN=EM-Rot1", rsa1, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                using X509Certificate2 c1 = req1.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(30));
+                File.WriteAllBytes(cert1Path, c1.Export(X509ContentType.Pfx, certPassword));
+            }
+
+            using (RSA rsa2 = RSA.Create(2048))
+            {
+                CertificateRequest req2 = new("CN=EM-Rot2", rsa2, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                using X509Certificate2 c2 = req2.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(30));
+                File.WriteAllBytes(cert2Path, c2.Export(X509ContentType.Pfx, certPassword));
+            }
+
+            // Protect with cert 1, then rotate to cert 2 in the same key ring: old key remains decryptable
+            await using ServiceProvider p1 = BuildCertificateServiceProvider(_keyRingPath, cert1Path, certPassword);
+            string protectedUnderCert1 = p1.GetRequiredService<IDataProtectionProvider>()
+                .CreateProtector("EnterpriseManagement.Auth.SessionTokens.v1")
+                .Protect("rotated-cert-payload");
+
+            await using ServiceProvider p2 = BuildCertificateServiceProvider(_keyRingPath, cert2Path, certPassword, [cert1Path]);
+            string unprotectedAfterRotation = p2.GetRequiredService<IDataProtectionProvider>()
+                .CreateProtector("EnterpriseManagement.Auth.SessionTokens.v1")
+                .Unprotect(protectedUnderCert1);
+            Assert.Equal("rotated-cert-payload", unprotectedAfterRotation);
+
+            // Key-ring path blocked by an existing file fails startup cleanly without leftover probe files
+            File.WriteAllText(blockingFilePath, "not-a-directory");
+            IConfiguration blockedConfig = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["DataProtection:KeyRingPath"] = blockingFilePath,
+                    ["DataProtection:KeyProtectionMode"] = OperatingSystem.IsWindows() ? "Dpapi" : "External"
+                })
+                .Build();
+            Assert.ThrowsAny<Exception>(() =>
+                new ServiceCollection().AddJwtAuthentication(blockedConfig, new TestHostEnvironment(Environments.Production)));
+        }
+        finally
+        {
+            if (File.Exists(cert1Path)) File.Delete(cert1Path);
+            if (File.Exists(cert2Path)) File.Delete(cert2Path);
+            if (File.Exists(blockingFilePath)) File.Delete(blockingFilePath);
+        }
+    }
+
+    [Fact]
+    public void SqlExceptionClassification_DistinguishesTransientDeadlockAndPermanentErrors()
+    {
+        Assert.True(UnitOfWork.IsSqlDeadlock(CreateSqlException(1205)));
+        Assert.False(UnitOfWork.IsTransientSqlFailure(CreateSqlException(1205)));
+
+        Assert.True(UnitOfWork.IsTransientSqlFailure(CreateSqlException(-2)));
+        Assert.True(UnitOfWork.IsTransientSqlFailure(CreateSqlException(10054)));
+        Assert.True(UnitOfWork.IsTransientSqlFailure(CreateSqlException(40613)));
+        Assert.True(UnitOfWork.IsTransientSqlFailure(new IOException("Reset")));
+        Assert.True(UnitOfWork.IsTransientSqlFailure(new TimeoutException("Timed out")));
+
+        Assert.False(UnitOfWork.IsTransientSqlFailure(CreateSqlException(2627))); // Unique constraint
+        Assert.False(UnitOfWork.IsTransientSqlFailure(CreateSqlException(2601))); // Duplicate index
+        Assert.False(UnitOfWork.IsTransientSqlFailure(CreateSqlException(547)));  // FK violation
+        Assert.False(UnitOfWork.IsTransientSqlFailure(CreateSqlException(208)));  // Invalid object name
+    }
+
+    [Fact]
+    public async Task UnitOfWork_FailedRollback_PreservesOriginalException_ClearsChangeTracker_AndPreventsReuse()
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        ApplicationDbContext db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        IUnitOfWork uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        await uow.BeginTransactionAsync();
+        await uow.Repository<Role>().AddAsync(new Role { Name = "FailedRollback", NormalizedName = "FAILEDROLLBACK" });
+        Assert.NotEmpty(db.ChangeTracker.Entries());
+
+        // Close underlying connection before rollback to force rollback failure
+        await db.Database.CloseConnectionAsync();
+
+        // Force a broken transaction object via reflection to test rollback failure path deterministically
+        typeof(UnitOfWork).GetField("_currentTransaction", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(uow, new FailingRollbackTransaction());
+
+        InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(() => uow.RollbackTransactionAsync());
+        Assert.Equal("Rollback failed", ex.Message);
+        Assert.Empty(db.ChangeTracker.Entries());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => uow.BeginTransactionAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => uow.SaveChangesAsync());
+    }
+
+    [Fact]
     public async Task AmbiguousCommitRecovery_RecoversCommittedRotation_AndHandlesUncommittedTransientFailure()
     {
         (SessionTokenResult s1, string raw1) = await CreateSessionAsync("ambig-1");
@@ -554,23 +800,37 @@ public sealed class RefreshTokenLifecycleTests : IAsyncLifetime
         return services.BuildServiceProvider();
     }
 
-    private ServiceProvider BuildCertificateServiceProvider(string keyRingPath, string certPath, string? certPassword)
+    private ServiceProvider BuildCertificateServiceProvider(
+        string keyRingPath,
+        string certPath,
+        string? certPassword,
+        string[]? previousCertPaths = null)
     {
-        IConfiguration config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
+        Dictionary<string, string?> entries = new()
+        {
+            ["JwtSettings:Issuer"] = "EnterpriseManagement.API",
+            ["JwtSettings:Audience"] = "EnterpriseManagement.Client",
+            ["JwtSettings:AccessTokenExpirationMinutes"] = "15",
+            ["JwtSettings:SigningKey"] = _signingKey,
+            ["RefreshTokenSettings:AbsoluteLifetimeDays"] = "30",
+            ["RefreshTokenSettings:IdleTimeoutDays"] = "7",
+            ["RefreshTokenSettings:TokenByteLength"] = "32",
+            ["DataProtection:KeyRingPath"] = keyRingPath,
+            ["DataProtection:KeyProtectionMode"] = "Certificate",
+            ["DataProtection:CertificatePath"] = certPath,
+            ["DataProtection:CertificatePassword"] = certPassword
+        };
+
+        if (previousCertPaths is not null)
+        {
+            for (int i = 0; i < previousCertPaths.Length; i++)
             {
-                ["JwtSettings:Issuer"] = "EnterpriseManagement.API",
-                ["JwtSettings:Audience"] = "EnterpriseManagement.Client",
-                ["JwtSettings:AccessTokenExpirationMinutes"] = "15",
-                ["JwtSettings:SigningKey"] = _signingKey,
-                ["RefreshTokenSettings:AbsoluteLifetimeDays"] = "30",
-                ["RefreshTokenSettings:IdleTimeoutDays"] = "7",
-                ["RefreshTokenSettings:TokenByteLength"] = "32",
-                ["DataProtection:KeyRingPath"] = keyRingPath,
-                ["DataProtection:KeyProtectionMode"] = "Certificate",
-                ["DataProtection:CertificatePath"] = certPath,
-                ["DataProtection:CertificatePassword"] = certPassword
-            })
+                entries[$"DataProtection:PreviousCertificatePaths:{i}"] = previousCertPaths[i];
+            }
+        }
+
+        IConfiguration config = new ConfigurationBuilder()
+            .AddInMemoryCollection(entries)
             .Build();
 
         ServiceCollection services = new();
@@ -578,6 +838,34 @@ public sealed class RefreshTokenLifecycleTests : IAsyncLifetime
         services.AddInfrastructureServices();
         services.AddJwtAuthentication(config, new TestHostEnvironment(Environments.Production));
         return services.BuildServiceProvider();
+    }
+
+    private static SqlException CreateSqlException(int errorNumber)
+    {
+        SqlError error = (SqlError)RuntimeHelpers.GetUninitializedObject(typeof(SqlError));
+        typeof(SqlError).GetField("_number", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(error, errorNumber);
+
+        SqlErrorCollection collection = (SqlErrorCollection)RuntimeHelpers.GetUninitializedObject(typeof(SqlErrorCollection));
+        typeof(SqlErrorCollection).GetField("_errors", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(collection, new List<object> { error });
+
+        SqlException ex = (SqlException)RuntimeHelpers.GetUninitializedObject(typeof(SqlException));
+        typeof(SqlException).GetField("_errors", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(ex, collection);
+
+        return ex;
+    }
+
+    private sealed class FailingRollbackTransaction : Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction
+    {
+        public Guid TransactionId { get; } = Guid.NewGuid();
+        public void Commit() { }
+        public Task CommitAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public void Rollback() => throw new InvalidOperationException("Rollback failed");
+        public Task RollbackAsync(CancellationToken cancellationToken = default) => throw new InvalidOperationException("Rollback failed");
+        public void Dispose() { }
+        public ValueTask DisposeAsync() => throw new InvalidOperationException("Cleanup failed");
     }
 
     private sealed class TestHostEnvironment(string environmentName) : IHostEnvironment

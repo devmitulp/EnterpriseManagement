@@ -163,6 +163,27 @@ public static class AuthenticationExtensions
                 }
 
                 dataProtection.ProtectKeysWithCertificate(certificate);
+
+                string[]? previousCertPaths = configuration
+                    .GetSection("DataProtection:PreviousCertificatePaths")
+                    .Get<string[]>();
+                if (previousCertPaths is { Length: > 0 })
+                {
+                    List<X509Certificate2> previousCerts = [];
+                    foreach (string prevPath in previousCertPaths)
+                    {
+                        if (!string.IsNullOrWhiteSpace(prevPath) && File.Exists(prevPath))
+                        {
+                            string? prevPassword = configuration["DataProtection:PreviousCertificatePassword"] ?? certPassword;
+                            previousCerts.Add(X509CertificateLoader.LoadPkcs12FromFile(prevPath, prevPassword));
+                        }
+                    }
+
+                    if (previousCerts.Count > 0)
+                    {
+                        dataProtection.UnprotectKeysWithAnyCertificate(previousCerts.ToArray());
+                    }
+                }
                 break;
 
             case "EXTERNAL":

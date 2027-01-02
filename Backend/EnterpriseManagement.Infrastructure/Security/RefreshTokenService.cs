@@ -134,7 +134,7 @@ public sealed class RefreshTokenService : IRefreshTokenService
         }
         catch
         {
-            await SafeRollbackAsync(cancellationToken);
+            await SafeRollbackAsync();
             throw;
         }
     }
@@ -322,7 +322,7 @@ public sealed class RefreshTokenService : IRefreshTokenService
         }
         catch (ConcurrencyException ex)
         {
-            await SafeRollbackAsync(cancellationToken);
+            await SafeRollbackAsync();
 
             _logger.LogWarning(
                 ex,
@@ -350,7 +350,7 @@ public sealed class RefreshTokenService : IRefreshTokenService
         }
         catch (TransientDatabaseException ex)
         {
-            await SafeRollbackAsync(cancellationToken);
+            await SafeRollbackAsync();
 
             if (commitAttempted && replacementToken.Id > 0)
             {
@@ -405,7 +405,7 @@ public sealed class RefreshTokenService : IRefreshTokenService
         }
         catch
         {
-            await SafeRollbackAsync(cancellationToken);
+            await SafeRollbackAsync();
             throw;
         }
     }
@@ -523,11 +523,11 @@ public sealed class RefreshTokenService : IRefreshTokenService
         return candidateUtc <= absoluteExpiresAtUtc ? candidateUtc : absoluteExpiresAtUtc;
     }
 
-    private async Task SafeRollbackAsync(CancellationToken cancellationToken)
+    private async Task SafeRollbackAsync()
     {
         try
         {
-            await _unitOfWork.RollbackTransactionAsync(cancellationToken);
+            await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
         }
         catch
         {

@@ -70,18 +70,18 @@ public sealed class AuthSessionStore : IAuthSessionStore
             }
             catch (Exception ex) when (IsSqlDeadlock(ex) && attempt < MaxDeadlockRetries)
             {
-                await SafeRollbackAsync(transaction, cancellationToken);
+                await SafeRollbackAsync(transaction);
             }
             catch (Exception ex) when (IsSqlDeadlock(ex))
             {
-                await SafeRollbackAsync(transaction, cancellationToken);
+                await SafeRollbackAsync(transaction);
                 throw new TransientDatabaseException(
                     "Database deadlock occurred while revoking the refresh token family.",
                     ex);
             }
             catch
             {
-                await SafeRollbackAsync(transaction, cancellationToken);
+                await SafeRollbackAsync(transaction);
                 throw;
             }
         }
@@ -125,13 +125,11 @@ public sealed class AuthSessionStore : IAuthSessionStore
         return false;
     }
 
-    private static async Task SafeRollbackAsync(
-        IDbContextTransaction transaction,
-        CancellationToken cancellationToken)
+    private static async Task SafeRollbackAsync(IDbContextTransaction transaction)
     {
         try
         {
-            await transaction.RollbackAsync(cancellationToken);
+            await transaction.RollbackAsync(CancellationToken.None);
         }
         catch
         {
